@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Open Mailbox
-Comment=Client mail IMAP/SMTP
+Comment=Client mail IMAP/SMTP, sur cet ordinateur ou relié à un serveur Open Mailbox
 Exec=openmailbox
 Icon=fr.croci.openmailbox
 Terminal=false

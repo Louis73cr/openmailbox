@@ -11,22 +11,32 @@ path = "src/main.rs"
 
 [dependencies]
 mail-web = { path = "../mail-web" }
+mail-ffi = { path = "../mail-ffi", features = ["serde"] }
 tokio.workspace = true
 uuid.workspace = true
-ureq.workspace = true
-wry = "0.57"
-tao = "0.35"
+ureq = { workspace = true, features = ["json"] }
+url.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+async-channel = "2"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+webkit = { package = "webkit6", version = "0.6" }
+
+[features]
+test-ca = ["mail-web/test-ca"]
 
 [package.metadata.deb]
 name = "openmailbox"
 maintainer = "Louis Croci"
 copyright = "Soluce Technologies, MPL-2.0"
 section = "mail"
-depends = "libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, xdg-utils"
-extended-description = "Open Mailbox mail client (IMAP/SMTP, unified inbox) as a desktop app."
+depends = "libgtk-4-1, libadwaita-1-0, libwebkitgtk-6.0-4, xdg-utils"
+extended-description = "Open Mailbox mail client (IMAP/SMTP, unified inbox) for the GNOME desktop, on this computer or connected to an Open Mailbox server."
 assets = [
   ["target/release/openmailbox", "usr/bin/", "755"],
   ["../../../web/desktop/fr.croci.openmailbox.desktop", "usr/share/applications/", "644"],
   ["../../../assets/icon.png", "usr/share/pixmaps/fr.croci.openmailbox.png", "644"],
-  ["../../../dist/**/*", "usr/share/openmailbox/web/", "644"],
 ]

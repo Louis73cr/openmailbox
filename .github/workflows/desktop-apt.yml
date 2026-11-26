@@ -15,33 +15,20 @@ permissions:
   contents: write
 
 jobs:
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: corepack enable && yarn install --immutable
-      - run: npx expo export -p web
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web-dist
-          path: dist
-
   deb:
-    needs: web
     runs-on: ubuntu-latest
-    container: rust:1.99-bookworm
+    # The oldest Ubuntu the package supports: its GTK, libadwaita, WebKitGTK and glibc.
+    container: ubuntu:24.04
     env:
-      RUSTUP_TOOLCHAIN: 1.99.1
+      CARGO_HOME: /usr/local/cargo
+      RUSTUP_HOME: /usr/local/rustup
     steps:
+      - run: |
+          apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config \
+            libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1
+          echo /usr/local/cargo/bin >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: dist
-      - run: apt-get update && apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deb
@@ -50,8 +37,8 @@ jobs:
           path: |
             /usr/local/cargo/registry
             core/target
-          key: desktop-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: desktop-
+          key: desktop-gtk-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: desktop-gtk-
       - working-directory: core
         run: cargo deb -p mail-desktop --deb-version "0.1.${{ github.run_number }}"
       - uses: actions/upload-artifact@v4
