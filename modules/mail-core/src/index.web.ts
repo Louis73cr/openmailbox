@@ -14,6 +14,8 @@ async function call<T>(method: string, ...args: unknown[]): Promise<T> {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(args.map((arg) => (arg === undefined ? null : arg))),
   });
+  // No session and no sign-in proxy in front: the server's own sign-in page.
+  if (response.status === 401) window.location.assign('/login');
   const text = await response.text();
   if (response.status === 422) throw Object.assign(new Error(text), JSON.parse(text, noNulls));
   if (!response.ok) throw Object.assign(new Error(text || response.statusText), { tag: 'Network', inner: { message: text } });

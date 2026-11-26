@@ -10,12 +10,15 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["fs", "signal"] }
 uuid.workspace = true
-ureq.workspace = true
+ureq = { workspace = true, features = ["json"] }
 url.workspace = true
 futures.workspace = true
 axum = "0.8"
 tower-http = { version = "0.6", features = ["fs"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
+argon2 = "0.5"
+sha2 = "0.11"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 
 [features]
 test-ca = ["mail-ffi/test-ca"]

@@ -1,5 +1,6 @@
 //! HTTP bridge for the web build: runs the same `MailCore` the phone runs, one per user, and
-//! exposes its methods as JSON RPC. Users come from a trusted reverse-proxy header (Authentik).
+//! exposes its methods as JSON RPC. Users come from a trusted reverse-proxy header (Authentik)
+//! or from an OIDC access token (`Authorization: Bearer`, the desktop app).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -22,6 +23,9 @@ use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::services::{ServeDir, ServeFile};
+
+mod auth;
+pub use auth::{OidcConfig, remove_user, set_password, valid_name};
 
 /// Secret sent by the browser to mean "use the password the server keeps".
 const STORED_SECRET: &str = "\u{0}stored";
@@ -61,6 +65,8 @@ impl EventListener for Sink {
 struct App {
     root: PathBuf,
     user_header: String,
+    oidc: Option<auth::Oidc>,
+    sessions: auth::Sessions,
     single_user: Option<String>,
     access_token: Option<String>,
     users: Mutex<HashMap<String, Arc<UserCore>>>,
@@ -74,25 +80,13 @@ fn fail(status: StatusCode, message: impl ToString) -> Response {
 
 impl App {
     fn user(&self, headers: &HeaderMap) -> Result<Arc<UserCore>, Response> {
-        if let Some(token) = &self.access_token {
-            let expected = format!("{TOKEN_COOKIE}={token}");
-            let presented = headers
-                .get_all(header::COOKIE)
-                .iter()
-                .filter_map(|value| value.to_str().ok())
-                .flat_map(|value| value.split(';'))
-                .any(|cookie| cookie.trim() == expected);
-            if !presented {
-                return Err(fail(StatusCode::UNAUTHORIZED, "missing access token"));
-            }
+        if let Some(token) = &self.access_token
+            && cookie(headers, TOKEN_COOKIE) != Some(token.as_str())
+        {
+            return Err(fail(StatusCode::UNAUTHORIZED, "missing access token"));
         }
-        let name = headers
-            .get(&self.user_header)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned)
-            .or_else(|| self.single_user.clone())
-            .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "no user"))?;
-        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || "._-@".contains(c)) {
+        let name = self.caller(headers)?;
+        if !valid_name(&name) {
             return Err(fail(StatusCode::BAD_REQUEST, "bad user name"));
         }
         let mut users = self.users.lock().unwrap();
@@ -115,6 +109,85 @@ impl App {
         users.insert(name, user.clone());
         Ok(user)
     }
+}
+
+impl App {
+    /// Session token (bearer or cookie), then OIDC access token, then the proxy header or single user.
+    fn caller(&self, headers: &HeaderMap) -> Result<String, Response> {
+        let bearer = bearer(headers);
+        if let Some(user) = bearer.or_else(|| cookie(headers, SESSION_COOKIE)).and_then(|token| self.sessions.user(token)) {
+            return Ok(user);
+        }
+        if let Some(token) = bearer {
+            return match &self.oidc {
+                Some(oidc) => oidc.user(token).map_err(|e| fail(StatusCode::UNAUTHORIZED, e)),
+                None => Err(fail(StatusCode::UNAUTHORIZED, "unknown session")),
+            };
+        }
+        headers
+            .get(&self.user_header)
+            .filter(|_| !self.user_header.is_empty())
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+            .or_else(|| self.single_user.clone())
+            .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "no user"))
+    }
+}
+
+const SESSION_COOKIE: &str = "omw_session";
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
+}
+
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
+}
+
+#[derive(serde::Deserialize)]
+struct Credentials {
+    username: String,
+    password: String,
+}
+
+/// The server's own users: a session token for the desktop (JSON) and the web build (cookie).
+async fn login(State(app): State<Shared>, Json(credentials): Json<Credentials>) -> Response {
+    let token = {
+        let app = app.clone();
+        tokio::task::spawn_blocking(move || app.sessions.login(&credentials.username, &credentials.password))
+            .await
+            .ok()
+            .flatten()
+    };
+    match token {
+        Some(token) => (
+            [(header::SET_COOKIE, format!("{SESSION_COOKIE}={token}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict"))],
+            Json(json!({ "token": token })),
+        )
+            .into_response(),
+        None => {
+            // ponytail: a flat delay per failure, real per-IP rate limiting if the server faces the internet a lot.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            fail(StatusCode::UNAUTHORIZED, "bad credentials")
+        }
+    }
+}
+
+async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    if let Some(token) = bearer(&headers).or_else(|| cookie(&headers, SESSION_COOKIE)) {
+        app.sessions.logout(token);
+    }
+    ([(header::SET_COOKIE, format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"))], Json(())).into_response()
+}
+
+/// Minimal sign-in page for the web build, shown when the API answers 401.
+async fn login_page() -> Response {
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], include_str!("login.html")).into_response()
 }
 
 fn arg<T: DeserializeOwned>(args: &mut std::vec::IntoIter<Value>) -> Result<T, Response> {
@@ -414,6 +487,12 @@ async fn image(State(app): State<Shared>, headers: HeaderMap, Query(query): Quer
     }
 }
 
+/// How to sign in, so the desktop app needs only the server address.
+async fn auth_config(State(app): State<Shared>) -> Response {
+    let oidc = app.oidc.as_ref().map(|oidc| json!({ "issuer": oidc.config.issuer, "clientId": oidc.config.client_id }));
+    Json(json!({ "password": true, "oidc": oidc })).into_response()
+}
+
 pub use axum::Router;
 
 pub async fn serve(listener: tokio::net::TcpListener, router: Router) -> std::io::Result<()> {
@@ -441,21 +520,25 @@ async fn desktop_login(State(app): State<Shared>, Query(query): Query<HashMap<St
 pub struct Options {
     pub data_dir: PathBuf,
     pub web_dir: PathBuf,
-    /// Reverse-proxy header naming the user (Authentik).
+    /// Reverse-proxy header naming the user (Authentik); empty trusts no header.
     pub user_header: String,
     /// User for every request without that header (local and desktop use).
     pub single_user: Option<String>,
     /// Required as a cookie set by `/desktop-login?token=` when present.
     pub access_token: Option<String>,
+    /// Accepts `Authorization: Bearer` access tokens from this provider.
+    pub oidc: Option<OidcConfig>,
 }
 
 pub fn router(options: Options) -> Router {
     let web = options.web_dir;
     let app = Arc::new(App {
-        root: options.data_dir,
+        root: options.data_dir.clone(),
         user_header: options.user_header.to_lowercase(),
         single_user: options.single_user,
         access_token: options.access_token,
+        oidc: options.oidc.map(auth::Oidc::new),
+        sessions: auth::Sessions::open(&options.data_dir),
         users: Mutex::default(),
     });
     Router::new()
@@ -464,6 +547,10 @@ pub fn router(options: Options) -> Router {
         .route("/api/attachment/{email}/{index}", get(attachment))
         .route("/api/upload", post(upload))
         .route("/api/image", get(image))
+        .route("/api/auth-config", get(auth_config))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/login", get(login_page))
         .route("/desktop-login", get(desktop_login))
         .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
         .fallback_service(ServeDir::new(&web).fallback(ServeFile::new(web.join("index.html"))))
@@ -496,5 +583,27 @@ mod tests {
         assert!(is_public("1.1.1.1".parse().unwrap()));
         assert!(fetch_image(url::Url::parse("https://127.0.0.1/x.png").unwrap()).is_none());
         assert!(fetch_image(url::Url::parse("http://example.com/x.png").unwrap()).is_none());
+    }
+
+    #[tokio::test]
+    async fn every_client_of_a_user_gets_the_events() {
+        let root = std::env::temp_dir().join(format!("mail-web-events-{}", uuid::Uuid::new_v4().simple()));
+        let app = App {
+            root: root.clone(),
+            user_header: String::new(),
+            single_user: Some("louis".into()),
+            access_token: None,
+            oidc: None,
+            sessions: auth::Sessions::open(&root),
+            users: Mutex::default(),
+        };
+        // Two clients (browser, desktop) of the same user share one core and one event channel.
+        let (browser, desktop) = (app.user(&HeaderMap::new()).unwrap(), app.user(&HeaderMap::new()).unwrap());
+        let (mut first, mut second) = (browser.events.subscribe(), desktop.events.subscribe());
+        Sink(browser.events.clone()).on_event(CoreEvent::MailboxesChanged { mailbox_ids: vec!["7".into()] });
+        let expected = r#"{"tag":"MailboxesChanged","inner":{"mailboxIds":["7"]}}"#;
+        assert_eq!(first.recv().await.unwrap(), expected);
+        assert_eq!(second.recv().await.unwrap(), expected);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
