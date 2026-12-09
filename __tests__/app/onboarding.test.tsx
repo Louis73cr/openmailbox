@@ -85,13 +85,13 @@ describe('onboarding', () => {
     expect(screen.getByRole('button', { name: 'Zimbra' })).toBeOnTheScreen();
   });
 
-  it('receives OVHcloud Zimbra over POP3 from pop.mail.ovh.net (zimbra1 refuses POP3)', () => {
+  it('receives OVHcloud Zimbra over POP3 from pop.mail.ovh.net (zimbra1 refuses every port)', () => {
     renderWithProviders(<OnboardingScreen />);
     fireEvent.press(screen.getByRole('button', { name: 'OVHcloud' }));
     fireEvent.press(screen.getByRole('button', { name: 'Zimbra' }));
     fireEvent.press(screen.getByText('POP3'));
-    expect(screen.getAllByLabelText('Server').map((field) => field.props.value)).toEqual(['pop.mail.ovh.net', 'zimbra1.mail.ovh.net']);
-    expect(screen.getAllByLabelText('Port').map((field) => field.props.value)).toEqual(['995', '587']);
+    expect(screen.getAllByLabelText('Server').map((field) => field.props.value)).toEqual(['pop.mail.ovh.net', 'smtp.mail.ovh.net']);
+    expect(screen.getAllByLabelText('Port').map((field) => field.props.value)).toEqual(['995', '465']);
   });
 
   it('shows why signing in failed next to the form', async () => {

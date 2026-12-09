@@ -150,8 +150,8 @@ export const OVH_OFFERS: OvhOffer[] = [
   {
     identifier: 'zimbra',
     name: 'Zimbra',
-    // zimbra1 refuses POP3; OVHcloud's Zimbra guide gives pop.mail.ovh.net.
-    servers: withPop(servers('zimbra1.mail.ovh.net', 'zimbra1.mail.ovh.net', 587), 'pop.mail.ovh.net'),
+    // OVHcloud's Zimbra guide (zimbra/mail-apps); zimbra1.mail.ovh.net now refuses every port.
+    servers: withPop(servers('imap.mail.ovh.net', 'smtp.mail.ovh.net'), 'pop.mail.ovh.net'),
     editableHost: true,
   },
 ];
