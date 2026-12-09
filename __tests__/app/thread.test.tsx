@@ -114,10 +114,10 @@ describe('reader', () => {
       core.body.mockResolvedValue(LIST_BODY);
       core.unsubscribe.mockResolvedValue(new UnsubscribeOutcome.OpenInBrowser({ url: 'https://lists.example/leave' }));
       const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
-      const alert = jest.spyOn(Alert, 'alert');
       renderWithProviders(<ThreadScreen />);
-      fireEvent.press(await screen.findByRole('button', { name: i18n.t('reader.unsubscribe') }));
-      await act(async () => alert.mock.calls[0][2]!.find((button) => button.style !== 'cancel')!.onPress!());
+      // No confirmation: one tap unsubscribes.
+      const button = await screen.findByRole('button', { name: i18n.t('reader.unsubscribe') });
+      await act(async () => fireEvent.press(button));
 
       expect(core.unsubscribe).toHaveBeenCalledWith('email-2');
       expect(openURL).toHaveBeenCalledWith('https://lists.example/leave');
@@ -126,10 +126,9 @@ describe('reader', () => {
     it('confirms once the list has been told', async () => {
       core.body.mockResolvedValue(LIST_BODY);
       core.unsubscribe.mockResolvedValue(new UnsubscribeOutcome.Done());
-      const alert = jest.spyOn(Alert, 'alert');
       renderWithProviders(<ThreadScreen />);
-      fireEvent.press(await screen.findByRole('button', { name: i18n.t('reader.unsubscribe') }));
-      await act(async () => alert.mock.calls[0][2]!.find((button) => button.style !== 'cancel')!.onPress!());
+      const button = await screen.findByRole('button', { name: i18n.t('reader.unsubscribe') });
+      await act(async () => fireEvent.press(button));
 
       expect(await screen.findByText(i18n.t('reader.unsubscribed'))).toBeOnTheScreen();
     });
@@ -137,10 +136,9 @@ describe('reader', () => {
     it('remembers the unsubscription when the message is opened again', async () => {
       core.body.mockResolvedValue({ ...LIST_BODY, unsubscribe: { httpsUrl: undefined, mailto: 'mailto:leave@news.example', oneClick: false } });
       core.unsubscribe.mockResolvedValue(new UnsubscribeOutcome.Done());
-      const alert = jest.spyOn(Alert, 'alert');
       const first = renderWithProviders(<ThreadScreen />);
-      fireEvent.press(await screen.findByRole('button', { name: i18n.t('reader.unsubscribe') }));
-      await act(async () => alert.mock.calls[0][2]!.find((button) => button.style !== 'cancel')!.onPress!());
+      const button = await screen.findByRole('button', { name: i18n.t('reader.unsubscribe') });
+      await act(async () => fireEvent.press(button));
       await screen.findByText(i18n.t('reader.unsubscribed'));
       first.unmount();
 

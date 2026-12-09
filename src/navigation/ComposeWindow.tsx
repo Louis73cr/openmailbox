@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useTheme } from 'expo-router';
 import { create } from 'zustand';
@@ -12,12 +13,56 @@ export const openComposeWindow = (params: Record<string, string>) =>
 
 const closeComposeWindow = () => useComposeWindow.setState({ params: null });
 
+const WIDTH = 600;
+const HEIGHT = 640;
+const MARGIN = 8;
+
+/** Moved by its top strip, resized by its bottom right corner (CSS `resize`). */
 export function ComposeWindow() {
   const { colors } = useTheme();
   const { params, opened } = useComposeWindow();
+  const bar = useRef<View>(null);
+  const frame = useRef<View>(null);
+  const [place, setPlace] = useState({ x: 0, y: 0 });
+
+  // Each new message starts in the bottom right corner.
+  useEffect(() => {
+    setPlace({ x: Math.max(MARGIN, window.innerWidth - WIDTH - 24), y: Math.max(MARGIN, window.innerHeight - HEIGHT - MARGIN) });
+  }, [opened]);
+
+  useEffect(() => {
+    const handle = bar.current as unknown as HTMLElement | null;
+    const element = frame.current as unknown as HTMLElement | null;
+    if (!handle || !element) return;
+    const down = (start: PointerEvent) => {
+      const origin = { x: element.offsetLeft, y: element.offsetTop };
+      const move = (event: PointerEvent) =>
+        setPlace({
+          x: Math.min(Math.max(origin.x + event.clientX - start.clientX, MARGIN - element.offsetWidth + 120), window.innerWidth - 120),
+          y: Math.min(Math.max(origin.y + event.clientY - start.clientY, MARGIN), window.innerHeight - 60),
+        });
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        document.body.style.userSelect = '';
+      };
+      document.body.style.userSelect = 'none';
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    };
+    handle.addEventListener('pointerdown', down);
+    return () => handle.removeEventListener('pointerdown', down);
+  }, [params]);
+
   if (!params) return null;
   return (
-    <View style={[styles.window, { backgroundColor: colors.background, borderColor: colors.border }]}>
+    <View
+      ref={frame}
+      style={[styles.window, { left: place.x, top: place.y, backgroundColor: colors.background, borderColor: colors.border }]}
+    >
+      <View ref={bar} style={styles.bar}>
+        <View style={[styles.grip, { backgroundColor: colors.border }]} />
+      </View>
       {/* `opened` key: a new message starts a fresh screen. */}
       <ComposeScreen key={opened} params={params} onClose={closeComposeWindow} />
     </View>
@@ -26,17 +71,20 @@ export function ComposeWindow() {
 
 const styles = StyleSheet.create({
   window: {
-    position: 'absolute',
-    right: 24,
-    bottom: 0,
-    width: 600,
-    height: '80%',
-    maxHeight: 720,
-    minHeight: 420,
-    borderTopLeftRadius: 12,
-    borderTopRightRadius: 12,
+    position: 'fixed',
+    width: WIDTH,
+    height: HEIGHT,
+    minWidth: 380,
+    minHeight: 320,
+    maxWidth: `calc(100vw - ${2 * MARGIN}px)`,
+    maxHeight: `calc(100vh - ${2 * MARGIN}px)`,
+    resize: 'both',
+    borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+    zIndex: 50,
     boxShadow: '0 8px 32px rgba(0,0,0,0.28)',
   } as object,
+  bar: { height: 14, alignItems: 'center', justifyContent: 'center', cursor: 'move' } as object,
+  grip: { width: 36, height: 4, borderRadius: 2 },
 });

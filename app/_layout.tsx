@@ -1,3 +1,4 @@
+import { AlertHost } from '@/utils/webAlert';
 import '@/utils/i18n';
 
 import { Stack, useTheme } from 'expo-router';
@@ -72,6 +73,7 @@ export default function RootLayout() {
         {isReady ? <Navigator /> : locked ? <UnlockScreen onUnlocked={start} /> : <FakeSplash />}
         {isReady ? <UndoToast /> : null}
         {isReady ? <NotificationBridge /> : null}
+        <AlertHost />
       </View>
     </Providers>
   );

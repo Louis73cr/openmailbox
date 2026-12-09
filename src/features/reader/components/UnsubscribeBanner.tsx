@@ -29,12 +29,6 @@ export function UnsubscribeBanner({ emailId, list }: { emailId: string; list: Un
     }
   };
 
-  const confirm = () =>
-    Alert.alert(t('reader.unsubscribeTitle'), t('reader.unsubscribeMessage'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      { text: t('reader.unsubscribe'), onPress: () => void unsubscribe() },
-    ]);
-
   return (
     <View style={[styles.banner, { backgroundColor: colors.surface }]}>
       <MailMinus size={18} color={colors.textSecondary} />
@@ -42,7 +36,7 @@ export function UnsubscribeBanner({ emailId, list }: { emailId: string; list: Un
         {unsubscribed ? t('reader.unsubscribed') : t('reader.mailingList')}
       </Typography>
       {unsubscribed ? null : (
-        <Pressable accessibilityRole="button" accessibilityLabel={t('reader.unsubscribe')} hitSlop={8} onPress={confirm}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('reader.unsubscribe')} hitSlop={8} onPress={() => void unsubscribe()}>
           <Typography variant="caption" color="primary" weight="600">
             {t('reader.unsubscribe')}
           </Typography>
