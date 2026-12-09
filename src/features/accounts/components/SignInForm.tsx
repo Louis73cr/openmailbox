@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { CircleAlert, Eye, EyeOff } from 'lucide-react-native';
 import { Security, type Account, type ServerEndpoint } from '@openmailbox/mail-core';
 
-import { Button, FormField, FormSection, IconButton, SegmentedControl, Typography } from '@/ui/components';
+import { Button, FormField, FormSection, IconButton, ListRow, SegmentedControl, Toggle, Typography } from '@/ui/components';
 
 import type { MailProvider } from '../providers';
 import { useAccountSetup } from '../useAccountSetup';
@@ -152,9 +152,37 @@ export function SignInForm({ provider, onDone }: SignInFormProps) {
 
       {setup.manual && setup.servers ? (
         <>
+          <FormSection title={t('accounts.setup.receiving')} footer={t(setup.pop3 ? 'accounts.setup.receivingPop3Hint' : 'accounts.setup.receivingImapHint')}>
+            <View style={styles.segmentRow}>
+              <View style={styles.flex}>
+                <SegmentedControl
+                  accessibilityLabel={t('accounts.setup.receiving')}
+                  value={setup.pop3 ? 'pop3' : 'imap'}
+                  onChange={(mode) => setup.setReceiving(mode === 'pop3')}
+                  options={[
+                    { value: 'imap', label: 'IMAP' },
+                    { value: 'pop3', label: 'POP3' },
+                  ]}
+                />
+              </View>
+            </View>
+            {setup.pop3 ? (
+              <ListRow
+                title={t('accounts.setup.leaveOnServer')}
+                chevron={false}
+                trailing={
+                  <Toggle
+                    value={setup.pop3.leaveOnServer}
+                    onValueChange={setup.setLeaveOnServer}
+                    accessibilityLabel={t('accounts.setup.leaveOnServer')}
+                  />
+                }
+              />
+            ) : null}
+          </FormSection>
           <EndpointSection
-            title={t('accounts.setup.incoming')}
-            hostPlaceholder="imap.example.com"
+            title={t(setup.pop3 ? 'accounts.setup.incomingPop3' : 'accounts.setup.incoming')}
+            hostPlaceholder={setup.pop3 ? 'pop.example.com' : 'imap.example.com'}
             endpoint={setup.servers.imap}
             onChange={(imap) => setup.setServers({ ...setup.servers!, imap })}
           />

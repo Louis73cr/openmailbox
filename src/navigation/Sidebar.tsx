@@ -1,21 +1,57 @@
-import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Redirect, router, useTheme } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight, Inbox, Settings, SquarePen, TriangleAlert, type LucideIcon } from 'lucide-react-native';
-import { MailboxRole, type Account, type Mailbox } from '@openmailbox/mail-core';
+import { AppWindow, ChevronDown, ChevronRight, Inbox, LogOut, Plus, RefreshCw, Settings, TriangleAlert, type LucideIcon } from 'lucide-react-native';
+import { Destination, MailboxRole, type Account, type Mailbox } from '@openmailbox/mail-core';
 
 import { useAccounts, useMailboxes } from '@/core/hooks';
+import { mailCore } from '@/core/mailCore';
 import { UNIFIED_SCOPE } from '@/core/queryClient';
 import { accountName } from '@/features/accounts/accountName';
 import { mailboxBadge, mailboxIcon, mailboxName, visibleFolders } from '@/features/mailboxes/mailboxPresentation';
+import { webBase } from '@/utils/webBase';
 import { useSyncLabel } from '@/features/sync/useSyncLabel';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSyncStore } from '@/stores/syncStore';
+import { moveWithUndo } from '@/features/threads/moves';
 import { accountColor } from '@/theme';
+import { goBack } from '@/utils/navigation';
+
+import { showMenu, type MenuItem } from './ContextMenu';
+import { contextMenuProps, DRAG_TYPE, useDesk, useDomEvents } from './desk';
+import { getPaneThreads } from './pane';
 
 /** react-native-web adds `hovered` to the Pressable state. */
 type Hover = { pressed: boolean; hovered?: boolean };
+
+/** Web build behind a sign-in (password, passkey or OIDC): ends the session, back to the sign-in page. */
+function SignOut() {
+  const { t } = useTranslation();
+  const { colors } = useTheme();
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    fetch(`${webBase()}/api/auth-config`)
+      .then((response) => response.json())
+      .then((config) => setShown(Boolean(config.password || config.passkey || config.webLogin)))
+      .catch(() => {});
+  }, []);
+  if (!shown) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t('settings.signOut')}
+      onPress={async () => {
+        await fetch(`${webBase()}/api/logout`, { method: 'POST' }).catch(() => {});
+        window.location.assign(`${webBase()}/login`);
+      }}
+      style={({ hovered }: Hover) => [styles.settings, hovered && { backgroundColor: colors.pressed }]}
+    >
+      <LogOut size={18} color={colors.textSecondary} />
+    </Pressable>
+  );
+}
 
 interface RowProps {
   icon: LucideIcon;
@@ -28,13 +64,36 @@ interface RowProps {
   expanded?: boolean;
   onToggle?: () => void;
   onPress?: () => void;
+  /** Right click. */
+  menu?: () => MenuItem[];
+  /** Threads dragged from the list land here (their keys). */
+  onDrop?: (keys: string[]) => void;
 }
 
-function Row({ icon: Icon, title, badge, depth = 0, selected, disabled, iconColor, expanded, onToggle, onPress }: RowProps) {
+function Row({ icon: Icon, title, badge, depth = 0, selected, disabled, iconColor, expanded, onToggle, onPress, menu, onDrop }: RowProps) {
   const { colors } = useTheme();
   const Chevron = expanded ? ChevronDown : ChevronRight;
+  const ref = useRef<View>(null);
+  const [dropping, setDropping] = useState(false);
+  const accepts = (event: DragEvent) => !!onDrop && !!event.dataTransfer?.types.includes(DRAG_TYPE);
+  useDomEvents(ref, {
+    dragover: (event: DragEvent) => {
+      if (!accepts(event)) return;
+      event.preventDefault();
+      setDropping(true);
+    },
+    dragleave: () => setDropping(false),
+    drop: (event: DragEvent) => {
+      setDropping(false);
+      if (!accepts(event)) return;
+      event.preventDefault();
+      onDrop?.(JSON.parse(event.dataTransfer?.getData(DRAG_TYPE) || '[]'));
+    },
+  });
   return (
     <Pressable
+      ref={ref}
+      {...(menu ? contextMenuProps(({ clientX, clientY }) => showMenu(clientX, clientY, menu())) : {})}
       accessibilityRole="button"
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
@@ -42,7 +101,9 @@ function Row({ icon: Icon, title, badge, depth = 0, selected, disabled, iconColo
       style={({ hovered, pressed }: Hover) => [
         styles.row,
         { paddingLeft: 8 + Math.min(depth, 4) * 14 },
-        selected ? { backgroundColor: `${colors.primary}26` } : hovered || pressed ? { backgroundColor: colors.pressed } : null,
+        dropping
+          ? { backgroundColor: `${colors.primary}40` }
+          : selected ? { backgroundColor: `${colors.primary}26` } : hovered || pressed ? { backgroundColor: colors.pressed } : null,
       ]}
     >
       <View style={styles.toggle}>
@@ -70,10 +131,41 @@ function AccountSection({ account, name, mailboxes, current }: { account: Accoun
   const authRequired = useSyncStore((state) => state.authRequired[account.id] === true);
   const collapsed = collapsedIds.includes(account.id);
   const Chevron = collapsed ? ChevronRight : ChevronDown;
+  const checkMail: MenuItem = { key: 'sync', label: t('accounts.syncNow'), Icon: RefreshCw, onPress: () => mailCore().syncNow(account.id) };
+
+  const folderMenu = (mailbox: Mailbox): MenuItem[] => [
+    {
+      key: 'window',
+      label: t('threads.openInNewWindow'),
+      Icon: AppWindow,
+      disabled: !mailbox.selectable,
+      onPress: () => window.open(`${webBase()}/mailbox/${encodeURIComponent(mailbox.id)}`, '_blank'),
+    },
+    { ...checkMail, separated: true },
+  ];
+
+  // Dragged list rows move to the folder (same account only, like the phone's move picker).
+  const dropOn = (mailbox: Mailbox) => (keys: string[]) => {
+    const threads = getPaneThreads().filter(
+      (thread) => keys.includes(thread.key) && thread.accountId === mailbox.accountId && thread.mailboxId !== mailbox.id,
+    );
+    if (threads.length === 0) return;
+    const open = useDesk.getState().open?.key;
+    moveWithUndo(threads, new Destination.Mailbox({ mailboxId: mailbox.id }), t('undo.moved', { mailbox: mailboxName(mailbox, t) })).catch(
+      () => undefined,
+    );
+    useDesk.setState({ selected: [] });
+    if (threads.some((thread) => thread.key === open)) goBack();
+  };
 
   return (
     <View style={styles.section}>
-      <Pressable accessibilityRole="button" onPress={() => toggleCollapsed(account.id)} style={styles.sectionHeader}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => toggleCollapsed(account.id)}
+        {...contextMenuProps(({ clientX, clientY }) => showMenu(clientX, clientY, [checkMail]))}
+        style={styles.sectionHeader}
+      >
         <View style={[styles.dot, { backgroundColor: accountColor(account.color) }]} />
         <Text numberOfLines={1} style={[styles.sectionTitle, { color: colors.textSecondary }]}>
           {name}
@@ -102,6 +194,8 @@ function AccountSection({ account, name, mailboxes, current }: { account: Accoun
               expanded={parent ? !collapsedIds.includes(mailbox.id) : undefined}
               onToggle={parent ? () => toggleCollapsed(mailbox.id) : undefined}
               onPress={() => router.push(`/mailbox/${mailbox.id}`)}
+              menu={() => folderMenu(mailbox)}
+              onDrop={mailbox.selectable ? dropOn(mailbox) : undefined}
             />
           ))}
     </View>
@@ -120,19 +214,9 @@ export function Sidebar({ current }: { current: string }) {
     .filter((mailbox) => mailbox.role === MailboxRole.Inbox)
     .reduce((total, inbox) => total + inbox.unreadCount, 0);
 
-  if (accounts.length === 0) return <Redirect href="/onboarding" />;
-
   return (
     <View style={[styles.root, { backgroundColor: colors.groupedBackground }]}>
       <View style={styles.top}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/compose')}
-          style={({ hovered }: Hover) => [styles.compose, { backgroundColor: colors.primary, opacity: hovered ? 0.9 : 1 }]}
-        >
-          <SquarePen size={16} color={colors.primaryText} />
-          <Text style={[styles.composeText, { color: colors.primaryText }]}>{t('compose.newMessage')}</Text>
-        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t('settings.title')}
@@ -141,8 +225,11 @@ export function Sidebar({ current }: { current: string }) {
         >
           <Settings size={18} color={colors.textSecondary} />
         </Pressable>
+        <SignOut />
       </View>
       <ScrollView contentContainerStyle={styles.content}>
+        {/* No account yet: settings, security and devices stay reachable; adding one is a click away. */}
+        {accounts.length === 0 ? <Row icon={Plus} title={t('accounts.add')} onPress={() => router.push('/onboarding')} /> : null}
         <Row
           icon={Inbox}
           title={t('mailboxes.allInboxes')}
@@ -167,9 +254,7 @@ export function Sidebar({ current }: { current: string }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 12 },
-  compose: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 34, borderRadius: 8 },
-  composeText: { fontSize: 14, fontWeight: '600' },
+  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, padding: 8 },
   settings: { width: 34, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: 8, paddingBottom: 16 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 30, paddingRight: 10, borderRadius: 6 },

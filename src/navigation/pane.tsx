@@ -1,6 +1,9 @@
 import { createContext, useContext, type ComponentType } from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import type { ThreadSummary } from '@openmailbox/mail-core';
+
+import type { ThreadActionId } from '@/features/threads/threadActions';
 
 type Params = Record<string, string | undefined>;
 
@@ -35,14 +38,15 @@ export interface PaneThread {
   mailboxId: string;
 }
 
-let paneThreads: PaneThread[] = [];
-/** The thread list shown in the middle pane, in display order (keyboard navigation). */
-export const setPaneThreads = (threads: PaneThread[]) => {
+let paneThreads: ThreadSummary[] = [];
+/** The thread list shown in the middle pane, in display order (keyboard navigation, selection). */
+export const setPaneThreads = (threads: ThreadSummary[]) => {
   paneThreads = threads;
 };
 export const getPaneThreads = () => paneThreads;
 
-export type ThreadCommand = 'delete' | 'archive' | 'reply' | 'replyAll' | 'forward' | 'flag' | 'markUnread' | 'move';
+/** `flag` toggles the flag of the open thread. */
+export type ThreadCommand = ThreadActionId;
 
 let threadCommands: ((command: ThreadCommand) => void) | null = null;
 /** Registered by the open thread pane so keyboard shortcuts act on it. */

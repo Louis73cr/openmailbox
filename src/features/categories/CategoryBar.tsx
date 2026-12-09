@@ -218,7 +218,45 @@ export function CategoryBar({ value, withNewMail = [], onChange }: CategoryBarPr
   );
 }
 
+/** Desktop (web pane): a compact segmented control, every segment labelled, wrapping when narrow. */
+export function DeskCategoryBar({ value, withNewMail = [], onChange }: CategoryBarProps) {
+  const { t } = useTranslation();
+  const { colors, dark } = useTheme();
+  const idle = IDLE[dark ? 'dark' : 'light'];
+  return (
+    <View style={styles.desk} accessibilityRole="tablist" accessibilityLabel={t('categories.filter')}>
+      {INBOX_FILTERS.map((filter) => {
+        const selected = filter === value;
+        const { Icon, tint, label } = PRESENTATION[filter];
+        const color = selected ? '#ffffff' : colors.textSecondary;
+        return (
+          <Pressable
+            key={filter}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            onPress={() => filter !== value && onChange(filter)}
+            style={({ hovered }: { pressed: boolean; hovered?: boolean }) => [
+              styles.segment,
+              { backgroundColor: selected ? tint[dark ? 'dark' : 'light'] : hovered ? idle.background : 'transparent' },
+            ]}
+          >
+            <Icon size={13} color={color} />
+            <Text numberOfLines={1} style={[styles.segmentLabel, { color }]}>
+              {t(label)}
+            </Text>
+            {withNewMail.includes(filter) && !selected ? <View style={[styles.segmentDot, { backgroundColor: tint[dark ? 'dark' : 'light'] }]} /> : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  desk: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, paddingHorizontal: 12 },
+  segment: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 24, paddingHorizontal: 8, borderRadius: 6 },
+  segmentLabel: { fontSize: 12, fontWeight: '500' },
+  segmentDot: { width: 6, height: 6, borderRadius: 3 },
   content: { paddingHorizontal: MARGIN, paddingVertical: 2 },
   row: { flexDirection: 'row', gap: GAP },
   chip: { height: 34, borderRadius: 17, overflow: 'hidden' },

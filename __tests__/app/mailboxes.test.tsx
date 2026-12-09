@@ -95,9 +95,15 @@ describe('mailboxes', () => {
     expect(mockRouter.push).toHaveBeenLastCalledWith('/settings/account/account-2');
   });
 
-  it('sends a fresh install to onboarding', () => {
+  it('works without an account: no forced onboarding, an "Add account" call to action and the settings', () => {
     queryClient.setQueryData(queryKeys.accounts, []);
+    queryClient.setQueryData(queryKeys.mailboxes, []);
     renderWithProviders(<MailboxesScreen />);
-    expect(screen.getByText('redirect /onboarding')).toBeOnTheScreen();
+    expect(screen.queryByText('redirect /onboarding')).toBeNull();
+    expect(mockRouter.push).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText('Add Account'));
+    expect(mockRouter.push).toHaveBeenLastCalledWith('/onboarding');
+    fireEvent.press(screen.getByLabelText('Settings'));
+    expect(mockRouter.push).toHaveBeenLastCalledWith('/settings');
   });
 });

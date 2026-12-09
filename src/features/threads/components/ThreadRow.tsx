@@ -1,5 +1,5 @@
-import { memo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { memo, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Flag, Paperclip, Reply } from 'lucide-react-native';
@@ -10,18 +10,26 @@ import { Checkbox, Typography } from '@/ui/components';
 import { displayName } from '@/utils/addresses';
 import { formatListDate } from '@/utils/dates';
 import { haptic, ImpactFeedbackStyle } from '@/utils/haptics';
+import { useDesk } from '@/navigation/desk';
 import { useInPane, useSelectedThreadId } from '@/navigation/pane';
 
 interface ThreadRowProps {
   thread: ThreadSummary;
   accountAccent?: string;
-  onOpen: (thread: ThreadSummary) => void;
+  /** On the web, `event` carries the modifier keys of the click. */
+  onOpen: (thread: ThreadSummary, event?: GestureResponderEvent) => void;
   onLongPress?: (thread: ThreadSummary) => void;
   selected?: boolean;
+  /** Desktop: buttons shown over the row while the mouse is on it. */
+  hoverActions?: ReactNode;
 }
 
-function ThreadRowImpl({ thread, accountAccent, onOpen, onLongPress, selected }: ThreadRowProps) {
+type Hover = { pressed: boolean; hovered?: boolean };
+
+function ThreadRowImpl({ thread, accountAccent, onOpen, onLongPress, selected, hoverActions }: ThreadRowProps) {
   const open = useSelectedThreadId() === thread.threadId;
+  /** Desktop multi-selection (click, Cmd/Ctrl-click, Shift-click). */
+  const deskSelected = useDesk((state) => state.selected.includes(thread.key));
   /** Desktop split view: denser rows, mouse-sized. */
   const c = useInPane() ? compact : null;
   const { colors } = useTheme();
@@ -34,7 +42,7 @@ function ThreadRowImpl({ thread, accountAccent, onOpen, onLongPress, selected }:
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[unread ? t('threads.unread') : null, thread.latest.isAnswered ? t('threads.replied') : null, senderName, thread.latest.subject, formatListDate(thread.lastReceivedAt)].filter(Boolean).join(', ')}
-      onPress={() => onOpen(thread)}
+      onPress={(event) => onOpen(thread, event)}
       onLongPress={
         onLongPress
           ? () => {
@@ -44,12 +52,14 @@ function ThreadRowImpl({ thread, accountAccent, onOpen, onLongPress, selected }:
           : undefined
       }
       delayLongPress={350}
-      style={({ pressed }) => [
+      style={({ pressed, hovered }: Hover) => [
         styles.row,
         c?.row,
-        { backgroundColor: pressed || open ? colors.pressed : colors.background },
+        { backgroundColor: deskSelected ? `${colors.primary}26` : pressed || open || hovered ? colors.pressed : colors.background },
       ]}
     >
+      {({ hovered }: Hover) => (
+      <>
       {selected !== undefined ? (
         <View style={styles.checkbox}>
           <Checkbox checked={selected} onPress={() => onOpen(thread)} accessibilityLabel={senderName} />
@@ -88,6 +98,9 @@ function ThreadRowImpl({ thread, accountAccent, onOpen, onLongPress, selected }:
           {thread.latest.preview ?? ''}
         </Typography>
       </View>
+      {hovered && hoverActions ? <View style={[styles.hoverActions, { backgroundColor: colors.background }]}>{hoverActions}</View> : null}
+      </>
+      )}
     </Pressable>
   );
 }
@@ -108,6 +121,7 @@ const styles = StyleSheet.create({
   date: { fontSize: 14, fontWeight: '400' },
   subject: { flex: 1, fontSize: 15, lineHeight: 20 },
   preview: { fontSize: 14, lineHeight: 19, fontWeight: '400' },
+  hoverActions: { position: 'absolute', right: 8, bottom: 6, flexDirection: 'row', gap: 2, borderRadius: 6, padding: 1 },
 });
 
 const compact = StyleSheet.create({

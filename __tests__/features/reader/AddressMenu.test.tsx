@@ -7,7 +7,7 @@ import i18n from '@/utils/i18n';
 import { renderWithProviders } from '../../helpers/render';
 
 const mockRouter = { push: jest.fn() };
-jest.mock('expo-router', () => ({ ...jest.requireActual('expo-router'), useRouter: () => mockRouter }));
+jest.mock('expo-router', () => ({ ...jest.requireActual('expo-router'), useRouter: () => mockRouter, router: { push: (href: unknown) => mockRouter.push(href) } }));
 jest.mock('@/services/contacts', () => ({ showContactCard: jest.fn(async () => undefined) }));
 
 const ADDRESS = { name: 'Forum Rust FR', email: 'notifications@forum.example' };

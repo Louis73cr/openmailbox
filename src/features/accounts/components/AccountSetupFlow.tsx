@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BackHandler, KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
+import { BackHandler, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Stack, useTheme } from 'expo-router';
+import { Stack, useRouter, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, X } from 'lucide-react-native';
+import { ChevronLeft, Settings, X } from 'lucide-react-native';
 import type { Account } from '@openmailbox/mail-core';
 
-import { IconButton, Typography, ViewContainer } from '@/ui/components';
+import { Button, IconButton, Typography, ViewContainer } from '@/ui/components';
 import { NATIVE_CHROME } from '@/ui/nativeChrome';
 
 import { ovhProvider, PROVIDERS, type MailProvider } from '../providers';
@@ -26,6 +26,7 @@ export function AccountSetupFlow({ onDone, onClose }: AccountSetupFlowProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const [provider, setProvider] = useState<MailProvider | null>(null);
   const choosingOvhOffer = provider?.identifier === 'ovhcloud' && !provider.servers;
 
@@ -86,7 +87,10 @@ export function AccountSetupFlow({ onDone, onClose }: AccountSetupFlowProps) {
                 <X size={20} color={colors.text} />
               </IconButton>
             ) : (
-              <View />
+              // No account needed to reach settings (security, device sync).
+              <IconButton round glass size={40} accessibilityLabel={t('settings.title')} onPress={() => router.push('/settings')}>
+                <Settings size={20} color={colors.text} />
+              </IconButton>
             )}
             {!provider && !onClose ? <LanguageSelect variant="icon" /> : null}
           </View>
@@ -113,7 +117,12 @@ export function AccountSetupFlow({ onDone, onClose }: AccountSetupFlowProps) {
             ) : provider ? (
               <SignInForm key={`${provider.identifier}:${provider.servers?.imap.host ?? ''}`} provider={provider} onDone={onDone} />
             ) : (
-              <ProviderList onSelect={setProvider} />
+              <>
+                <ProviderList onSelect={setProvider} />
+                {welcome && Platform.OS !== 'web' ? (
+                  <Button title={t('sync.restoreFromOther')} variant="link" onPress={() => router.push('/settings/devices')} />
+                ) : null}
+              </>
             )}
           </ScrollView>
 

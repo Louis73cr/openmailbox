@@ -128,7 +128,14 @@ export default function AccountSettingsScreen() {
           leading={<ProviderMark brand={providerForAccount(account)?.provider.brand} size={28} />}
           chevron={false}
         />
-        <ListRow title={t('accounts.setup.incoming')} subtitle={describeEndpoint(account.imap)} />
+        <ListRow
+          title={t(account.pop3 ? 'accounts.setup.incomingPop3' : 'accounts.setup.incoming')}
+          subtitle={
+            account.pop3
+              ? `${describeEndpoint(account.imap)} · ${t(account.pop3.leaveOnServer ? 'accounts.setup.leftOnServer' : 'accounts.setup.deletedFromServer')}`
+              : describeEndpoint(account.imap)
+          }
+        />
         <ListRow title={t('accounts.setup.outgoing')} subtitle={describeEndpoint(account.smtp)} />
         <ListRow title={t('accounts.setup.username')} subtitle={account.username} />
       </FormSection>

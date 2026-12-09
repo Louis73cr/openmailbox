@@ -68,6 +68,7 @@ describe('account setup', () => {
         smtp: DISCOVERED.smtp,
       },
       'app-password',
+      undefined,
     );
     expect(await readSecret('account-9')).toBe('app-password');
     expect(queryClient.getQueryData(queryKeys.accounts)).toEqual([account]);
@@ -119,5 +120,25 @@ describe('account setup', () => {
 
     expect(core.discover).not.toHaveBeenCalled();
     expect(core.addAccount.mock.calls[0][0].imap.port).toBe(3993);
+  });
+
+  it('receives with POP3 from the POP3 server, and switches back to the IMAP one', async () => {
+    core.discover.mockResolvedValue({ ...DISCOVERED, pop3: { host: 'pop.gmail.com', port: 995, security: Security.Tls } });
+    core.addAccount.mockResolvedValue(makeAccount({ email: 'alice@gmail.com' }));
+    const { result } = setup(OTHER);
+    await fill(result, 'alice@gmail.com', 'secret');
+    await act(() => result.current.showManualSettings());
+
+    act(() => result.current.setReceiving(true));
+    expect(result.current.servers?.imap.host).toBe('pop.gmail.com');
+    act(() => result.current.setReceiving(false));
+    expect(result.current.servers?.imap).toEqual(DISCOVERED.imap);
+    act(() => result.current.setReceiving(true));
+    act(() => result.current.setLeaveOnServer(true));
+    await act(() => result.current.submit());
+
+    const [config, , pop3] = core.addAccount.mock.calls[0];
+    expect(config.imap).toEqual({ host: 'pop.gmail.com', port: 995, security: Security.Tls });
+    expect(pop3).toEqual({ leaveOnServer: true });
   });
 });

@@ -2,6 +2,7 @@
 // headers); the browser HTTP cache keeps the bytes, storage only remembers which source answered.
 import { storage } from '@/storage';
 import { organizationDomain } from '@/utils/addresses';
+import { webBase } from '@/utils/webBase';
 
 import { BIMI_SOURCE, avatarSources } from './avatarSources';
 
@@ -17,7 +18,7 @@ interface Entry {
 const resolved = new Map<string, Entry>();
 const pending = new Map<string, Promise<string | null>>();
 const storageKey = (address: string) => `avatar-web:${address}`;
-const proxied = (url: string) => `/api/image?url=${encodeURIComponent(url)}`;
+const proxied = (url: string) => `${webBase()}/api/image?url=${encodeURIComponent(url)}`;
 
 export function cachedAvatar(email: string): string | null | undefined {
   const address = email.trim().toLowerCase();

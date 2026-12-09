@@ -24,7 +24,8 @@ import { useThreadActions } from '@/features/threads/useThreadActions';
 import { ActionList, EmptyState, IconButton, ScreenHeader, Sheet, Typography, ViewContainer } from '@/ui/components';
 import { NATIVE_CHROME, translucentHeader } from '@/ui/nativeChrome';
 import { haptic } from '@/utils/haptics';
-import { goBack } from '@/utils/navigation';
+import { goBack, openCompose } from '@/utils/navigation';
+import { useDesk } from '@/navigation/desk';
 
 const LEAVING_ACTIONS: ThreadActionId[] = ['delete', 'archive', 'moveToInbox', 'junk', 'notJunk', 'markUnread'];
 const COMPOSE_ACTIONS: ThreadActionId[] = ['reply', 'replyAll', 'forward'];
@@ -103,7 +104,7 @@ export function ThreadScreen() {
   const compose = (mode: ComposeMode) => {
     setReplyMenuVisible(false);
     if (!latest) return;
-    router.push({ pathname: '/compose', params: { mode, emailId: latest.id, threadId, mailboxId: mailboxId ?? '' } });
+    openCompose({ mode, emailId: latest.id, threadId, mailboxId: mailboxId ?? '' });
   };
 
   const leave = async (work: Promise<unknown>) => {
@@ -127,15 +128,22 @@ export function ThreadScreen() {
     if (!thread && !COMPOSE_ACTIONS.includes(command)) return;
     if (command === 'flag') runMenuAction(flagged ? 'unflag' : 'flag');
     else if (command === 'move') setMoving(thread);
-    else if (command !== 'archive' || actions.includes('archive')) runMenuAction(command);
+    else if (actions.includes(command) || COMPOSE_ACTIONS.includes(command)) runMenuAction(command);
   };
   const runCommandRef = useRef(runCommand);
   runCommandRef.current = runCommand;
   useEffect(() => {
     if (!inPane) return;
     setThreadCommands((command) => runCommandRef.current(command));
-    return () => setThreadCommands(null);
+    return () => {
+      setThreadCommands(null);
+      useDesk.setState({ open: undefined });
+    };
   }, [inPane]);
+  // The desktop toolbar and menus act on the open thread.
+  useEffect(() => {
+    if (inPane) useDesk.setState({ open: thread ?? undefined });
+  }, [inPane, thread]);
 
   const swipeButton = (action: ThreadActionId, color: string) => {
     const { label, Icon } = THREAD_ACTION_PRESENTATION[action];
@@ -179,7 +187,7 @@ export function ThreadScreen() {
             ref={swipeable}
             containerStyle={styles.flex}
             childrenContainerStyle={styles.flex}
-            enabled={!!thread && !isPreview}
+            enabled={!!thread && !isPreview && !inPane}
             friction={1.5}
             dragOffsetFromLeftEdge={30}
             overshootFriction={8}
@@ -200,7 +208,7 @@ export function ThreadScreen() {
           <ScrollView
             style={styles.flex}
             contentInsetAdjustmentBehavior="automatic"
-            contentContainerStyle={[styles.content, { backgroundColor: colors.card }]}
+            contentContainerStyle={[styles.content, inPane && styles.paneContent, { backgroundColor: colors.card }]}
           >
             <View style={styles.titleBlock}>
               <SubjectTitle subject={latest?.subject || t('reader.noSubject')} />
@@ -220,7 +228,7 @@ export function ThreadScreen() {
           </ReanimatedSwipeable>
         )}
       </SafeAreaView>
-      {NATIVE_CHROME ? null : (
+      {NATIVE_CHROME || inPane ? null : (
       <View style={[styles.toolbar, { paddingBottom: Math.max(insets.bottom, 8), backgroundColor: colors.tabBar, borderTopColor: colors.tabBarBorder }]}>
         {toolbarIcon(t('threads.delete'), <Trash2 size={22} color={colors.primary} />, () => thread && onAction('delete', thread), !thread)}
         {toolbarIcon(t('threads.move'), <FolderInput size={22} color={colors.primary} />, () => thread && setMoving(thread), !thread)}
@@ -278,7 +286,7 @@ export function ThreadScreen() {
             <Stack.Toolbar.Button
               icon="square.and.pencil"
               accessibilityLabel={t('compose.newMessage')}
-              onPress={() => router.push({ pathname: '/compose', params: latest ? { accountId: latest.accountId } : {} })}
+              onPress={() => openCompose(latest ? { accountId: latest.accountId } : {})}
             />
           </Stack.Toolbar>
         </>
@@ -295,6 +303,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     ...(NATIVE_CHROME ? { borderRadius: 24 } : { borderTopLeftRadius: 24, borderTopRightRadius: 24 }),
   },
+  paneContent: { borderTopLeftRadius: 0, borderTopRightRadius: 0 },
   titleBlock: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 14 },
   mailbox: { marginTop: 4, fontSize: 13 },
   separator: { height: StyleSheet.hairlineWidth, marginLeft: 16 },

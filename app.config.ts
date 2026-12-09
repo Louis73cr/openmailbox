@@ -5,6 +5,10 @@ import { version } from './package.json';
 const [major, minor, patch] = version.split('.').map(Number);
 const versionCode = major * 10000 + minor * 100 + patch;
 
+// Passkey unlock (WebAuthn PRF) in the apps: a fixed domain serving apple-app-site-association and
+// assetlinks.json for this app (INTEGRATIONS.md, "Passkeys"). Unset: no passkey option in the apps.
+const passkeyRpId = process.env.PASSKEY_RP_ID || undefined;
+
 const config: ExpoConfig = {
   name: 'Open Mailbox',
   slug: 'openmailbox',
@@ -20,6 +24,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.soluce.openmailbox',
+    ...(passkeyRpId ? { associatedDomains: [`webcredentials:${passkeyRpId}`] } : {}),
     icon: './assets/icon-ios.icon',
     infoPlist: {
       CFBundleDisplayName: 'Open Mailbox',
@@ -30,6 +35,8 @@ const config: ExpoConfig = {
   android: {
     package: 'com.soluce.openmailbox',
     versionCode,
+    // Legacy launchers (no adaptive icon mask): already rounded.
+    icon: './assets/icon-rounded.png',
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       monochromeImage: './assets/adaptive-icon.png',
@@ -44,6 +51,7 @@ const config: ExpoConfig = {
     eas: {
       projectId: '8c646dba-55b4-4bf3-ac99-bedbc5d51dbd',
     },
+    passkeyRpId,
   },
   plugins: [
     'expo-router',
@@ -56,6 +64,15 @@ const config: ExpoConfig = {
       'expo-contacts',
       {
         contactsPermission: 'Open Mailbox suggests addresses from your contacts while you write. They stay on this device.',
+      },
+    ],
+    'expo-web-browser',
+    [
+      'expo-camera',
+      {
+        cameraPermission: 'Open Mailbox scans the QR code of a device you add to your sync chain. Nothing is recorded.',
+        microphonePermission: false,
+        recordAudioAndroid: false,
       },
     ],
     [
@@ -104,6 +121,9 @@ const config: ExpoConfig = {
 
   experiments: {
     typedRoutes: false,
+    // Web export served under a prefix: mail-web builds with `/__omw_base__` and swaps it for the
+    // real prefix (Home Assistant ingress, sub-path) when serving the page and the bundles.
+    ...(process.env.OMW_WEB_BASE ? { baseUrl: process.env.OMW_WEB_BASE } : {}),
   },
 };
 

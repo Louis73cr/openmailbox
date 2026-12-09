@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useTheme } from 'expo-router';
 
 import { ADAPT_COLOR, documentFor, PAGE } from '../readerPage';
+import { webBase } from '@/utils/webBase';
 
 type AdaptColor = (color: string, background: boolean) => string | null;
 const adaptColor = new Function(`${ADAPT_COLOR}; return adaptColor;`)() as AdaptColor;
@@ -32,7 +33,7 @@ function retryThroughProxy(document: Document) {
   const retry = (image: HTMLImageElement) => {
     if (image.dataset.proxied || !/^https:/i.test(image.src)) return;
     image.dataset.proxied = '1';
-    image.src = `/api/image?url=${encodeURIComponent(image.src)}`;
+    image.src = `${webBase()}/api/image?url=${encodeURIComponent(image.src)}`;
   };
   for (const image of Array.from(document.images)) {
     if (image.complete && image.naturalWidth === 0) retry(image);

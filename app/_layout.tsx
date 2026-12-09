@@ -10,6 +10,7 @@ import { OfflineBanner } from '@/components/OfflineBanner';
 import { Providers } from '@/components/Providers';
 import { NotificationBridge } from '@/components/NotificationBridge';
 import { UndoToast } from '@/components/UndoToast';
+import { UnlockScreen } from '@/features/security/UnlockScreen';
 import { composeTitleKey, type ComposeMode } from '@/features/composer/prefill';
 import { useAppInitialization } from '@/hooks/useAppInitialization';
 import { useLanguageSync } from '@/hooks/useLanguageSync';
@@ -59,7 +60,7 @@ function Navigator() {
 }
 
 export default function RootLayout() {
-  const { isReady } = useAppInitialization();
+  const { isReady, locked, start } = useAppInitialization();
   useLanguageSync();
   useSyncOnReconnect(isReady);
 
@@ -68,7 +69,7 @@ export default function RootLayout() {
       <View style={{ flex: 1 }}>
         <ThemedStatusBar />
         {isReady ? <OfflineBanner /> : null}
-        {isReady ? <Navigator /> : <FakeSplash />}
+        {isReady ? <Navigator /> : locked ? <UnlockScreen onUnlocked={start} /> : <FakeSplash />}
         {isReady ? <UndoToast /> : null}
         {isReady ? <NotificationBridge /> : null}
       </View>

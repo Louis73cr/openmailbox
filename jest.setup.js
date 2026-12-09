@@ -39,14 +39,23 @@ jest.mock('@/core/mailCore', () => {
   };
   return {
     mailCore: () => core,
+    localMailCore: () => core,
+    isServerMode: () => false,
+    setRemoteCore: jest.fn(),
+    openMailCore: jest.fn(),
     attachmentsDirectory: () => '/cache/attachments',
+    documentPath: (name) => `/documents/${name}`,
   };
 });
+
+jest.mock('@/core/vault', () => ({ unlockSilently: jest.fn(async () => true) }));
 
 jest.mock('expo-secure-store', () => {
   const values = new Map();
   return {
     AFTER_FIRST_UNLOCK: 'AFTER_FIRST_UNLOCK',
+    AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY',
+    WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
     setItemAsync: jest.fn(async (key, value) => void values.set(key, value)),
     getItemAsync: jest.fn(async (key) => values.get(key) ?? null),
     deleteItemAsync: jest.fn(async (key) => void values.delete(key)),

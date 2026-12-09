@@ -43,6 +43,6 @@ describe('ThreadRow', () => {
     const onOpen = jest.fn();
     renderWithProviders(<ThreadRow thread={thread} onOpen={onOpen} />);
     fireEvent.press(screen.getByRole('button'));
-    expect(onOpen).toHaveBeenCalledWith(thread);
+    expect(onOpen.mock.calls[0][0]).toBe(thread);
   });
 });

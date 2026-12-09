@@ -7,7 +7,9 @@ import { FlashList } from '@shopify/flash-list';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { Inbox } from 'lucide-react-native';
 import { MailboxRole, type ThreadSummary } from '@openmailbox/mail-core';
-import { routeScreen, setPaneThreads, useInPane, usePaneParams } from '@/navigation/pane';
+import { routeScreen, runThreadCommand, setPaneThreads, useInPane, usePaneParams } from '@/navigation/pane';
+import { useDesk } from '@/navigation/desk';
+import { DeskThreadRow } from '@/features/threads/components/DeskThreadRow';
 import type { ThreadActionId } from '@/features/threads/threadActions';
 
 import { BottomBar } from '@/components/BottomBar';
@@ -15,7 +17,7 @@ import { EMPTY_THREAD_FILTER, useAccounts, useCategoriesWithNewMail, useMailboxe
 import { mailCore } from '@/core/mailCore';
 import { queryClient, UNIFIED_SCOPE } from '@/core/queryClient';
 import { accountName } from '@/features/accounts/accountName';
-import { CategoryBar } from '@/features/categories/CategoryBar';
+import { CategoryBar, DeskCategoryBar } from '@/features/categories/CategoryBar';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
 import { categoryOf, filterOf } from '@/features/categories/categories';
 import { MailboxPicker } from '@/features/mailboxes/components/MailboxPicker';
@@ -36,7 +38,7 @@ import { EmptyState, IconButton, ScreenHeader, Spinner, Typography, ViewContaine
 import { useSettingsStore } from '@/stores/settingsStore';
 import { LIQUID_GLASS, NATIVE_CHROME, translucentHeader } from '@/ui/nativeChrome';
 import { haptic } from '@/utils/haptics';
-import { goBack } from '@/utils/navigation';
+import { goBack, openCompose } from '@/utils/navigation';
 
 const MINIMUM_REFRESH_MS = 700;
 const MARK_ACTIONS: MarkAction[] = ['markRead', 'markUnread', 'flag', 'unflag'];
@@ -75,7 +77,10 @@ export function MailboxScreen() {
   const { colors } = useTheme();
   const accounts = useAccounts();
   const mailboxes = useMailboxes();
-  const [query, setQuery] = useState('');
+  const [localQuery, setQuery] = useState('');
+  // Desktop: the toolbar's search field.
+  const deskQuery = useDesk((state) => state.query);
+  const query = inPane ? deskQuery : localQuery;
   const [searchActive, setSearchActive] = useState(false);
   const searching = searchActive || query.trim().length > 1;
   const mailbox = mailboxes.find((candidate) => candidate.id === scope);
@@ -179,8 +184,26 @@ export function MailboxScreen() {
     [markKept, router],
   );
 
+  const openId = useDesk((state) => state.open?.key);
+  const runRowAction = useCallback(
+    (action: ThreadActionId, thread: ThreadSummary) => {
+      // The open thread's pane runs its actions itself, then opens the next thread.
+      if (thread.key === openId) runThreadCommand(action);
+      else runThreadAction(action, thread);
+    },
+    [openId, runThreadAction],
+  );
+
   const renderItem = useCallback(
-    ({ item }: { item: ThreadSummary }) => (
+    ({ item }: { item: ThreadSummary }) => inPane ? (
+      <DeskThreadRow
+        thread={item}
+        accountAccent={showAccountAccent ? accentByAccount.get(item.accountId) : undefined}
+        actionsFor={actionsFor}
+        onOpen={openThread}
+        onAction={runRowAction}
+      />
+    ) : (
       <SwipeableThreadRow
         thread={item}
         accountAccent={showAccountAccent ? accentByAccount.get(item.accountId) : undefined}
@@ -193,9 +216,10 @@ export function MailboxScreen() {
         selected={selection.active ? selection.selected.has(item.key) : undefined}
       />
     ),
-    [showAccountAccent, accentByAccount, actionsFor, openThread, runThreadAction, selection.active, selection.selected, toggleSelected],
+    [inPane, runRowAction, showAccountAccent, accentByAccount, actionsFor, openThread, runThreadAction, selection.active, selection.selected, toggleSelected],
   );
 
+  const Categories = inPane ? DeskCategoryBar : CategoryBar;
   const title = unified ? t('mailboxes.allInboxes') : mailbox ? mailboxName(mailbox, t) : '';
   const subtitle = selection.active
     ? t('threads.selectedCount', { count: selection.selected.size })
@@ -204,14 +228,14 @@ export function MailboxScreen() {
     .join(' · ');
   const data = threads.data ?? [];
   useEffect(() => {
-    if (inPane) setPaneThreads(data.map(({ threadId, mailboxId }) => ({ threadId, mailboxId })));
+    if (inPane) setPaneThreads(data);
   }, [inPane, data]);
   const allSelected = selection.active && everySelected(selection.selected, data);
   const toggleAll = () => {
     markKept(data.map((thread) => thread.threadId));
     selection.toggleAll(data);
   };
-  const compose = () => router.push({ pathname: '/compose', params: account ? { accountId: account.id } : {} });
+  const compose = () => openCompose(account ? { accountId: account.id } : {});
   const loadOlder = () => {
     for (const candidate of scopedMailboxes) mailCore().loadOlder(candidate.id).catch(() => undefined);
   };
@@ -234,7 +258,7 @@ export function MailboxScreen() {
         if (threads.hasNextPage && !threads.isFetchingNextPage) threads.fetchNextPage();
       }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textSecondary} />}
-      contentContainerStyle={styles.listContent}
+      contentContainerStyle={inPane ? styles.paneContent : styles.listContent}
       ListHeaderComponent={
         <View style={styles.header}>
           {NATIVE_CHROME ? null : (
@@ -248,8 +272,8 @@ export function MailboxScreen() {
             </Typography>
           ) : null}
           {categorized ? (
-            <View style={styles.categories}>
-              <CategoryBar
+            <View style={inPane ? styles.deskCategories : styles.categories}>
+              <Categories
                 value={inboxFilter}
                 withNewMail={categoriesWithNewMail.map(filterOf)}
                 onChange={(filter) => {
@@ -418,8 +442,9 @@ export function MailboxScreen() {
   return (
     <ViewContainer>
       <SafeAreaView edges={['top']} style={styles.flex}>
+        {inPane ? null : (
         <ScreenHeader
-          onBack={selection.active || inPane ? undefined : goBack}
+          onBack={selection.active ? undefined : goBack}
           left={
             selection.active ? (
               <IconButton
@@ -442,9 +467,11 @@ export function MailboxScreen() {
             />
           }
         />
+        )}
         {list}
+        {inPane ? searchResults : null}
       </SafeAreaView>
-      {selection.active ? (
+      {inPane ? null : selection.active ? (
         <SelectionToolbar threads={[...selection.selected.values()]} onDone={selection.end} />
       ) : (
         <BottomBar composeAccountId={account?.id} left={filterPill()} collapseSearch={filterEnabled} />
@@ -459,7 +486,9 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 20, paddingBottom: 12 },
   subtitle: { marginTop: 2, fontSize: 13 },
   categories: { marginTop: 14, marginHorizontal: -20 },
+  deskCategories: { marginTop: 8, marginHorizontal: -20 },
   listContent: { paddingBottom: 120 },
+  paneContent: { paddingTop: 12, paddingBottom: 24 },
   footer: { marginVertical: 20, alignSelf: 'center' },
 });
 export default routeScreen(MailboxScreen);

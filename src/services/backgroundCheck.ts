@@ -4,6 +4,7 @@ import * as TaskManager from 'expo-task-manager';
 
 import { boot } from '@/core/boot';
 import { mailCore } from '@/core/mailCore';
+import { unlockSilently } from '@/core/vault';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import { inboxUnreadCount, notifyNewMessages, updateBadge } from './notifications';
@@ -14,6 +15,8 @@ const MINIMUM_INTERVAL_MINUTES = 15;
 
 export async function runBackgroundCheck(): Promise<'newData' | 'noData' | 'failed'> {
   try {
+    // Locked behind a PIN, passphrase or biometrics and not opened by the app: nothing to check.
+    if (!(await unlockSilently())) return 'noData';
     await boot();
     const messages = await mailCore().checkNewMail(CHECK_BUDGET_MS);
     const { notificationsEnabled, silencedAccountIds } = useSettingsStore.getState();

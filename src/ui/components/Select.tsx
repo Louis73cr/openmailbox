@@ -1,14 +1,13 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { View, Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { ChevronUp, ChevronDown, Check } from 'lucide-react-native';
-import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useTheme } from 'expo-router';
 
 import Typography from './Typography';
 import AnimatedPressable from './AnimatedPressable';
 import Spinner from './Spinner';
+import IconButton from './IconButton';
 
-const LIQUID_GLASS = isLiquidGlassAvailable();
 
 export interface SelectOption<T> {
   value: T;
@@ -46,8 +45,7 @@ function Select<T>({
   value, options, onChange, variant = 'row', icon, glass = false, busy, accessibilityLabel, disabled,
   trigger, header, footer,
 }: SelectProps<T>) {
-  const { colors, dark } = useTheme();
-  const onGlass = glass && LIQUID_GLASS;
+  const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const triggerRef = useRef<View>(null);
@@ -92,35 +90,10 @@ function Select<T>({
             {trigger}
           </AnimatedPressable>
         ) : variant === 'icon' ? (
-          <AnimatedPressable
-            accessibilityRole="button"
-            accessibilityLabel={accessibilityLabel}
-            accessibilityState={{ expanded: open }}
-            hitSlop={10}
-            onPress={toggle}
-          >
-            <View
-              style={[
-                styles.iconButton,
-                {
-                  backgroundColor: onGlass ? 'transparent' : colors.surface,
-                  borderWidth: onGlass ? 0 : 1.5,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              {onGlass && (
-                <GlassView
-                  key={dark ? 'dark' : 'light'}
-                  glassEffectStyle="regular"
-                  colorScheme={dark ? 'dark' : 'light'}
-                  isInteractive
-                  style={[StyleSheet.absoluteFill, styles.iconGlass]}
-                />
-              )}
-              {busy ? <Spinner size="small" color="secondary" /> : icon?.(colors.text)}
-            </View>
-          </AnimatedPressable>
+          // The same round button as the others (its content stays visible on web).
+          <IconButton round glass={glass} size={40} accessibilityLabel={accessibilityLabel} accessibilityState={{ expanded: open }} onPress={toggle}>
+            {busy ? <Spinner size="small" color="secondary" /> : icon?.(colors.text)}
+          </IconButton>
         ) : (
           <AnimatedPressable
             accessibilityRole="button"
@@ -198,15 +171,6 @@ function Select<T>({
 }
 
 const styles = StyleSheet.create({
-  iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  iconGlass: { borderRadius: 20 },
   trigger: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Redirect, Stack, useRouter, useTheme } from 'expo-router';
+import { Stack, useRouter, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight, Inbox, Settings, TriangleAlert } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, Inbox, MailPlus, Settings, TriangleAlert } from 'lucide-react-native';
 import { MailboxRole, type Account, type Mailbox } from '@openmailbox/mail-core';
 
 import { routeScreen, useInPane } from '@/navigation/pane';
@@ -17,7 +17,7 @@ import { useSyncLabel } from '@/features/sync/useSyncLabel';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSyncStore } from '@/stores/syncStore';
 import { accountColor } from '@/theme';
-import { FormSection, IconButton, ListRow, Typography, ViewContainer } from '@/ui/components';
+import { Button, EmptyState, FormSection, IconButton, ListRow, Typography, ViewContainer } from '@/ui/components';
 import { LIQUID_GLASS, NATIVE_CHROME, translucentHeader } from '@/ui/nativeChrome';
 
 let unifiedInboxOpened = false;
@@ -143,8 +143,6 @@ export function MailboxesScreen() {
     }
   }, [accounts.length, router]);
 
-  if (accounts.length === 0) return <Redirect href="/onboarding" />;
-
   const list =
     searchActive || query.trim().length > 1 ? (
       <SearchResults query={query} />
@@ -162,20 +160,38 @@ export function MailboxesScreen() {
             </Typography>
           ) : null}
         </View>
-        <FormSection>
-          <ListRow
-            title={t('mailboxes.allInboxes')}
-            detail={unifiedUnread}
-            leading={<Inbox size={22} color={colors.primary} />}
-            onPress={() => router.push(`/mailbox/${UNIFIED_SCOPE}`)}
+        {accounts.length === 0 ? (
+          // Usable without a mail account: settings, security and devices stay reachable.
+          <EmptyState
+            icon={<MailPlus />}
+            title={t('accounts.setup.welcome')}
+            description={t('accounts.noAccountHint')}
+            action={
+              <View style={styles.actions}>
+                <Button title={t('accounts.add')} onPress={() => router.push('/onboarding')} />
+                {/* The web build is the server's own client: nothing to connect. */}
+                {Platform.OS === 'web' ? null : (
+                  <Button variant="secondary" title={t('sync.connectServer')} onPress={() => router.push('/settings/devices')} />
+                )}
+              </View>
+            }
           />
-          {accounts.map((account) => {
-            const inbox = inboxes.find((mailbox) => mailbox.accountId === account.id);
-            return inbox ? (
-              <MailboxRow key={inbox.id} mailbox={inbox} title={accountName(account, accountNames)} accent={accountColor(account.color)} />
-            ) : null;
-          })}
-        </FormSection>
+        ) : (
+          <FormSection>
+            <ListRow
+              title={t('mailboxes.allInboxes')}
+              detail={unifiedUnread}
+              leading={<Inbox size={22} color={colors.primary} />}
+              onPress={() => router.push(`/mailbox/${UNIFIED_SCOPE}`)}
+            />
+            {accounts.map((account) => {
+              const inbox = inboxes.find((mailbox) => mailbox.accountId === account.id);
+              return inbox ? (
+                <MailboxRow key={inbox.id} mailbox={inbox} title={accountName(account, accountNames)} accent={accountColor(account.color)} />
+              ) : null;
+            })}
+          </FormSection>
+        )}
         {accounts.map((account) => (
           <AccountSection
             key={account.id}
@@ -243,6 +259,7 @@ export function MailboxesScreen() {
 }
 
 const styles = StyleSheet.create({
+  actions: { gap: 10, alignSelf: 'stretch' },
   flex: { flex: 1 },
   toolbar: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 16, minHeight: 52, alignItems: 'center' },
   content: { paddingHorizontal: 16, paddingBottom: 120, width: '100%', maxWidth: 700, alignSelf: 'center' },

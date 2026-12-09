@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { Destination, type ThreadSummary } from '@openmailbox/mail-core';
+import { Destination, type Mailbox, type ThreadSummary } from '@openmailbox/mail-core';
 
 import { setThreadFlagged, setThreadRead } from '@/core/actions';
 import { useMailboxes } from '@/core/hooks';
@@ -22,8 +22,11 @@ export interface SelectionActions {
   canArchive: boolean;
   mark: (action: MarkAction) => void;
   move: () => void;
+  canJunk: boolean;
   archive: () => void;
+  junk: () => void;
   remove: () => void;
+  moveTo: (mailbox: Mailbox) => void;
   picker: ReactElement;
 }
 
@@ -41,6 +44,9 @@ export function useSelectionActions(threads: ThreadSummary[], onDone: () => void
     onDone();
   };
   const each = (action: (thread: ThreadSummary) => Promise<void>) => finish(Promise.all(threads.map(action)));
+
+  const moveTo = (mailbox: Mailbox) =>
+    finish(moveWithUndo(threads, new Destination.Mailbox({ mailboxId: mailbox.id }), t('undo.moved', { mailbox: mailboxName(mailbox, t) })));
 
   const remove = async () => {
     const forGood = threads.filter((_, position) => deletesForGood(contexts[position]));
@@ -60,19 +66,18 @@ export function useSelectionActions(threads: ThreadSummary[], onDone: () => void
           : setThreadFlagged(thread, action === 'flag'),
       ),
     move: () => setMoving(true),
+    canJunk: !empty && contexts.every((context) => availableThreadActions(context).includes('junk')),
     archive: () => finish(moveWithUndo(threads, new Destination.Archive(), t('undo.archived'))),
+    junk: () => finish(moveWithUndo(threads, new Destination.Junk(), t('undo.movedToJunk'))),
     remove: () => finish(remove()),
+    moveTo,
     picker: (
       <MailboxPicker
         accountId={threads[0]?.accountId}
         excludeMailboxId={threads[0]?.mailboxId}
         visible={moving}
         onClose={() => setMoving(false)}
-        onSelect={(mailbox) =>
-          finish(
-            moveWithUndo(threads, new Destination.Mailbox({ mailboxId: mailbox.id }), t('undo.moved', { mailbox: mailboxName(mailbox, t) })),
-          )
-        }
+        onSelect={moveTo}
       />
     ),
   };

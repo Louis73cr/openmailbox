@@ -1,6 +1,7 @@
+import { Platform } from 'react-native';
 import { useRouter, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { AtSign, Bell, BookOpen, Info, Palette, TriangleAlert } from 'lucide-react-native';
+import { AtSign, Bell, BookOpen, Info, Lock, Palette, Smartphone, TriangleAlert } from 'lucide-react-native';
 
 import { useAccounts } from '@/core/hooks';
 import { SettingsPage } from '@/features/settings/components/SettingsPage';
@@ -42,6 +43,10 @@ export default function SettingsScreen() {
           leading={<Palette size={22} color={colors.primary} />}
           onPress={() => router.push('/settings/appearance')}
         />
+        <ListRow title={t('security.title')} leading={<Lock size={22} color={colors.primary} />} onPress={() => router.push('/settings/security')} />
+        {Platform.OS === 'web' ? null : (
+          <ListRow title={t('sync.title')} leading={<Smartphone size={22} color={colors.primary} />} onPress={() => router.push('/settings/devices')} />
+        )}
         <ListRow title={t('settings.about')} leading={<Info size={22} color={colors.primary} />} onPress={() => router.push('/settings/about')} />
       </FormSection>
     </SettingsPage>

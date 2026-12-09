@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CoreError, Security, type Account, type ServerConfig } from '@openmailbox/mail-core';
+import { CoreError, Security, type Account, type Pop3Options, type ServerConfig, type ServerEndpoint } from '@openmailbox/mail-core';
 
 import { mailCore } from '@/core/mailCore';
 import { queryClient, queryKeys } from '@/core/queryClient';
@@ -20,6 +20,13 @@ function emptyServers(email: string): ServerConfig {
   };
 }
 
+/** The usual server of the other protocol, from the host of this one. */
+function otherIncoming(servers: ServerConfig, pop3: boolean): ServerEndpoint {
+  if (pop3 && servers.pop3) return servers.pop3;
+  const domain = servers.imap.host.replace(/^(imap|pop3?)\./, '');
+  return { host: domain ? `${pop3 ? 'pop' : 'imap'}.${domain}` : '', port: pop3 ? 995 : 993, security: Security.Tls };
+}
+
 export function useAccountSetup(provider: MailProvider, onDone: (account: Account) => void) {
   const { t } = useTranslation();
   const [email, setEmail] = useState(provider.account?.email ?? '');
@@ -28,6 +35,9 @@ export function useAccountSetup(provider: MailProvider, onDone: (account: Accoun
   const [servers, setServers] = useState<ServerConfig | null>(provider.servers ?? null);
   const [manual, setManual] = useState(provider.identifier === 'local' || !!provider.editableServers);
   const [phase, setPhase] = useState<SetupPhase>('idle');
+  /** Set when receiving with POP3; `servers.imap` is then the POP3 server. */
+  const [pop3, setPop3] = useState<Pop3Options | null>(null);
+  const [otherEndpoint, setOtherEndpoint] = useState<ServerEndpoint | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const updateEmail = (value: string) => {
@@ -43,6 +53,13 @@ export function useAccountSetup(provider: MailProvider, onDone: (account: Accoun
       setPhase('idle');
     }
     setManual(true);
+  };
+
+  const setReceiving = (usePop3: boolean) => {
+    if (!servers || usePop3 === (pop3 !== null)) return;
+    setPop3(usePop3 ? { leaveOnServer: false } : null);
+    setOtherEndpoint(servers.imap);
+    setServers({ ...servers, imap: otherEndpoint ?? otherIncoming(servers, usePop3) });
   };
 
   const submit = async () => {
@@ -64,6 +81,7 @@ export function useAccountSetup(provider: MailProvider, onDone: (account: Accoun
           smtp: configuration.smtp,
         },
         password,
+        pop3 ?? undefined,
       );
       await saveSecret(account.id, password);
       queryClient.setQueryData(queryKeys.accounts, await mailCore().listAccounts());
@@ -93,6 +111,9 @@ export function useAccountSetup(provider: MailProvider, onDone: (account: Accoun
     setPassword,
     setDisplayName,
     setServers,
+    pop3,
+    setReceiving,
+    setLeaveOnServer: (leaveOnServer: boolean) => setPop3({ leaveOnServer }),
     showManualSettings,
     submit,
   };

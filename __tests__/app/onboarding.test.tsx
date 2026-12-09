@@ -9,7 +9,7 @@ import i18n from '@/utils/i18n';
 import { core, makeAccount } from '../helpers/fixtures';
 import { renderWithProviders } from '../helpers/render';
 
-const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => false }; // First launch: nothing to go back to.
 jest.mock('expo-router', () => ({ ...jest.requireActual('expo-router'), useRouter: () => mockRouter, router: { back: () => mockRouter.back(), replace: (href: string) => mockRouter.replace(href), canGoBack: () => true } }));
 
 describe('onboarding', () => {

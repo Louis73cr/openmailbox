@@ -73,3 +73,6 @@ modules/mail-core/android/build/
 modules/mail-core/android/.cxx/
 modules/mail-core/build/
 modules/mail-core/*.xcframework
+
+# Local knowledge graph (graphify)
+/graphify-out/

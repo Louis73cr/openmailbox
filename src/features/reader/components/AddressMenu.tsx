@@ -1,5 +1,5 @@
 import { StyleSheet, View } from 'react-native';
-import { useRouter, useTheme } from 'expo-router';
+import { useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { SquarePen, UserRound } from 'lucide-react-native';
 import { Button, Host, Menu, Section } from '@expo/ui/swift-ui';
@@ -8,15 +8,15 @@ import { showContactCard as presentContactCard } from '@/services/contacts';
 import { Select, Typography } from '@/ui/components';
 import { NATIVE_CHROME } from '@/ui/nativeChrome';
 import { displayName, formatAddress, type MailAddress } from '@/utils/addresses';
+import { openCompose } from '@/utils/navigation';
 
 type AddressAction = 'compose' | 'contact';
 
 export function AddressMenu({ address }: { address: MailAddress }) {
   const { t } = useTranslation();
-  const router = useRouter();
   const { colors } = useTheme();
 
-  const newMessage = () => router.push({ pathname: '/compose', params: { to: address.email } });
+  const newMessage = () => openCompose({ to: address.email });
   const showContactCard = () => presentContactCard(address).catch(() => undefined);
 
   if (!NATIVE_CHROME) {

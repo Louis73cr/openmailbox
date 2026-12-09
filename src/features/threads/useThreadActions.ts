@@ -1,5 +1,4 @@
 import { useCallback, useMemo } from 'react';
-import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Destination, type Mailbox, type ThreadSummary } from '@openmailbox/mail-core';
 
@@ -8,12 +7,12 @@ import { useMailboxes } from '@/core/hooks';
 import type { ComposeMode } from '@/features/composer/prefill';
 import { mailboxName } from '@/features/mailboxes/mailboxPresentation';
 import { printThread } from '@/features/reader/printThread';
+import { openCompose } from '@/utils/navigation';
 
 import { deleteThreadsForever, moveWithUndo } from './moves';
 import { availableThreadActions, deletesForGood, indexMailboxes, threadActionContext, type ThreadActionId } from './threadActions';
 
 export function useThreadActions(onMove?: (thread: ThreadSummary) => void, onCategorize?: (thread: ThreadSummary) => void) {
-  const router = useRouter();
   const { t } = useTranslation();
   const mailboxes = useMailboxes();
   const index = useMemo(() => indexMailboxes(mailboxes), [mailboxes]);
@@ -26,10 +25,7 @@ export function useThreadActions(onMove?: (thread: ThreadSummary) => void, onCat
   const run = useCallback(
     (action: ThreadActionId, thread: ThreadSummary) => {
       const compose = (mode: ComposeMode) =>
-        router.push({
-          pathname: '/compose',
-          params: { mode, emailId: thread.latest.id, threadId: thread.threadId, mailboxId: thread.mailboxId },
-        });
+        openCompose({ mode, emailId: thread.latest.id, threadId: thread.threadId, mailboxId: thread.mailboxId });
       const move = (destination: Destination, label: string) => moveWithUndo([thread], destination, label);
       const work: Promise<unknown> | void = (() => {
         switch (action) {
@@ -64,7 +60,7 @@ export function useThreadActions(onMove?: (thread: ThreadSummary) => void, onCat
       })();
       return Promise.resolve(work).catch(() => undefined);
     },
-    [router, t, index, onMove, onCategorize],
+    [t, index, onMove, onCategorize],
   );
 
   const moveTo = useCallback(
