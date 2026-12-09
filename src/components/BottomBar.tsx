@@ -1,3 +1,4 @@
+import { openCompose } from '@/utils/navigation';
 import { useEffect } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -61,7 +62,7 @@ export function BottomBar({ composeAccountId, left, collapseSearch = false }: Bo
         glass
         size={SIZE}
         accessibilityLabel={t('compose.newMessage')}
-        onPress={() => router.push({ pathname: '/compose', params: composeAccountId ? { accountId: composeAccountId } : {} })}
+        onPress={() => openCompose(composeAccountId ? { accountId: composeAccountId } : {})}
       >
         <SquarePen size={22} color={colors.primary} />
       </IconButton>

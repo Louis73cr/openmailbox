@@ -1,3 +1,4 @@
+import { openCompose } from '@/utils/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -228,7 +229,7 @@ export function MailboxesScreen() {
         />
         <Stack.Toolbar placement="right">
           {LIQUID_GLASS ? null : (
-            <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={t('compose.newMessage')} onPress={() => router.push('/compose')} />
+            <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={t('compose.newMessage')} onPress={() => openCompose()} />
           )}
           <Stack.Toolbar.Button icon="gearshape" accessibilityLabel={t('settings.title')} onPress={() => router.push('/settings')} />
         </Stack.Toolbar>
@@ -236,7 +237,7 @@ export function MailboxesScreen() {
           <Stack.Toolbar placement="bottom">
             <Stack.Toolbar.SearchBarSlot />
             <Stack.Toolbar.Spacer />
-            <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={t('compose.newMessage')} onPress={() => router.push('/compose')} />
+            <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={t('compose.newMessage')} onPress={() => openCompose()} />
           </Stack.Toolbar>
         ) : null}
       </>

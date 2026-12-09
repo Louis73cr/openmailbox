@@ -19,7 +19,7 @@ const HEIGHT = 640;
 const MARGIN = 8;
 
 /** Moved by its top strip, resized by its bottom right corner (CSS `resize`). */
-export function ComposeWindow() {
+export function ComposeWindow({ fullScreen }: { fullScreen: boolean }) {
   const { colors } = useTheme();
   const { params, opened } = useComposeWindow();
   const bar = useRef<View>(null);
@@ -53,17 +53,22 @@ export function ComposeWindow() {
     };
     handle.addEventListener('pointerdown', down);
     return () => handle.removeEventListener('pointerdown', down);
-  }, [params]);
+  }, [params, fullScreen]);
 
   if (!params) return null;
   return (
     <View
       ref={frame}
-      style={[styles.window, { left: place.x, top: place.y, backgroundColor: colors.background, borderColor: colors.border }]}
+      style={[
+        fullScreen ? styles.fullScreen : [styles.window, { left: place.x, top: place.y }],
+        { backgroundColor: colors.background, borderColor: colors.border },
+      ]}
     >
-      <View ref={bar} style={styles.bar}>
-        <View style={[styles.grip, { backgroundColor: colors.border }]} />
-      </View>
+      {fullScreen ? null : (
+        <View ref={bar} style={styles.bar}>
+          <View style={[styles.grip, { backgroundColor: colors.border }]} />
+        </View>
+      )}
       {/* `opened` key: a new message starts a fresh screen. */}
       <ComposeScreen key={opened} params={params} onClose={closeComposeWindow} />
     </View>
@@ -86,6 +91,7 @@ const styles = StyleSheet.create({
     zIndex: 50,
     boxShadow: '0 8px 32px rgba(0,0,0,0.28)',
   } as object,
+  fullScreen: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50 } as object,
   bar: { height: 14, alignItems: 'center', justifyContent: 'center', cursor: 'move' } as object,
   grip: { width: 36, height: 4, borderRadius: 2 },
 });

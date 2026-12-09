@@ -120,6 +120,9 @@ export function RecipientField({
             autoCorrect={false}
             keyboardType="email-address"
             textContentType="emailAddress"
+            // Desktop web: a recipient is not a sign-in field; password managers keep out of it.
+            autoComplete="off"
+            {...({ dataSet: { bwignore: 'true', '1pIgnore': 'true', lpignore: 'true', formType: 'other' } } as object)}
             blurOnSubmit={false}
             inputAccessoryViewID={inputAccessoryViewID}
             style={[styles.input, { color: colors.text }]}

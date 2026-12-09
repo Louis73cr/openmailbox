@@ -10,3 +10,8 @@ export function mailCore(): MailCoreLike {
 export function attachmentsDirectory(): string {
   return '';
 }
+
+// Server mode (mailCore.ts) is the phone's; the browser always talks to its own server.
+export const isServerMode = () => false;
+export const setRemoteCore = (_core: MailCoreLike | null): void => undefined;
+export const localMailCore = mailCore;

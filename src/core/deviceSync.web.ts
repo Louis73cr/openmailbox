@@ -2,3 +2,7 @@
 export function startDeviceSync(): () => void {
   return () => undefined;
 }
+
+/** The browser is already the server's client: no separate server mode (see deviceSync.ts). */
+export const startServerMode = async (): Promise<boolean> => false;
+export const enterServerMode = async (): Promise<void> => undefined;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { router, Slot, Stack, useGlobalSearchParams, usePathname, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Mail } from 'lucide-react-native';
@@ -230,7 +230,6 @@ function MailSplit() {
           </View>
         </View>
       </View>
-      <ComposeWindow />
       <ContextMenuHost />
     </View>
   );
@@ -238,8 +237,16 @@ function MailSplit() {
 
 export default function MailLayout() {
   const { colors } = useTheme();
-  if (!useSplitLayout()) {
-    return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />;
+  const split = useSplitLayout();
+  // Web: one compose window over either layout, so resizing the browser keeps the message being written.
+  const compose = Platform.OS === 'web' ? <ComposeWindow fullScreen={!split} /> : null;
+  if (!split) {
+    return (
+      <>
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
+        {compose}
+      </>
+    );
   }
   return (
     <>
@@ -247,6 +254,7 @@ export default function MailLayout() {
       <SplitHiddenContext.Provider value>
         <Slot />
       </SplitHiddenContext.Provider>
+      {compose}
     </>
   );
 }

@@ -217,14 +217,14 @@ fn client_ip(peer: Option<IpAddr>, headers: &HeaderMap, trusted: &[Cidr]) -> IpA
 }
 
 /// The app's pages: scripts from this origin only (and the one inline script carrying `nonce`).
-// connect-src: BIMI lookups (DNS over HTTPS, avatarCache.web.ts).
+// connect-src: BIMI lookups (DNS over HTTPS, avatarCache.web.ts); blob: for files picked or pasted in the page (uploaded at send).
 // ponytail: 'unsafe-eval' because the web reader builds its color function with `new Function`
 // (HtmlBody.web.tsx); drop it once that is plain code. img-src/style-src are wide because mail
 // bodies render in a srcdoc iframe, which inherits this policy (the iframe adds its own, stricter).
 fn page_policy(nonce: &str, frame_ancestors: &str) -> String {
     format!(
         "default-src 'self'; script-src 'self' 'nonce-{nonce}' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' https://cloudflare-dns.com; frame-src 'self'; \
+         img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' blob: https://cloudflare-dns.com; frame-src 'self'; \
          object-src 'none'; base-uri 'none'; form-action 'self'; {frame_ancestors}"
     )
 }
