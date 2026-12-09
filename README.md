@@ -112,6 +112,7 @@ Want early access? Beta builds are available, reach out at
 - Remote images are blocked until you allow them, per message or in Settings
 - Unsubscribe from mailing lists in one tap
 - Contact pictures can be turned off in Settings
+- Optional local encryption and end-to-end encrypted device sync: see [SECURITY.md](SECURITY.md) (threat model, algorithms, how to report a vulnerability)
 
 ---
 
