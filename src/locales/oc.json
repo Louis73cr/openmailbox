@@ -521,5 +521,25 @@
     "bytes": "{{value}} o",
     "kilobytes": "{{value}} Ko",
     "megabytes": "{{value}} Mo"
+  },
+  "ai": {
+    "title": "Assistant IA (MCP)",
+    "description": "Permet à un assistant IA (Claude, ChatGPT, Cursor…) de lire tes mails via le protocole MCP : lister les dossiers, chercher, lire une conversation. Lecture seule : il ne peut ni envoyer, ni supprimer, ni déplacer.",
+    "status": "Connecteur",
+    "on": "Activé",
+    "off": "Désactivé",
+    "endpoint": "Adresse du serveur MCP",
+    "token": "Jeton d'accès",
+    "tokenOnce": "Copie-le maintenant : il ne sera plus affiché. À donner à l'assistant comme en-tête « Authorization: Bearer … ».",
+    "claudeCode": "Pour Claude Code :",
+    "enable": "Activer et créer un jeton",
+    "newToken": "Nouveau jeton (remplace l'ancien)",
+    "revoke": "Désactiver",
+    "revokeTitle": "Désactiver le connecteur IA ?",
+    "revokeMessage": "Le jeton actuel ne marchera plus.",
+    "copy": "Copier",
+    "copied": "Copié",
+    "failed": "Échec",
+    "needsServer": "Disponible quand l'app est connectée à un serveur Open Mailbox (Réglages › Appareils)."
   }
 }

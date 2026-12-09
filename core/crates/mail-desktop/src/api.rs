@@ -326,6 +326,17 @@ impl Client {
         response.body_mut().read_json().map_err(|e| e.to_string())
     }
 
+    /// A public image through the server's proxy (`/api/image`); `None` when there is none.
+    pub fn image(&self, image_url: &str) -> Option<Vec<u8>> {
+        let mut url = url::Url::parse(&format!("{}/api/image", self.base)).ok()?;
+        url.query_pairs_mut().append_pair("url", image_url);
+        let mut response = self.request(|name, value| self.agent.get(url.as_str()).header(name, value).call()).ok()?;
+        if response.status() != 200 {
+            return None;
+        }
+        response.body_mut().with_config().limit(2 << 20).read_to_vec().ok()
+    }
+
     /// Copies a file to the server's uploads; drafts attach that path.
     pub fn upload(&self, path: &std::path::Path) -> Result<String, String> {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;

@@ -2,6 +2,7 @@
 //! ("Sur cet ordinateur") or on an Open Mailbox server; both speak the mail-web RPC (api.rs).
 
 mod api;
+mod avatars;
 mod compose;
 mod devices;
 mod dialogs;
@@ -1070,7 +1071,11 @@ fn thread_content(item: &Item) -> gtk::Box {
     let gutter = gtk::Box::builder().width_request(12).build();
     gutter.append(&dot);
     content.append(&gutter);
-    content.append(&adw::Avatar::builder().size(40).text(&sender_name).show_initials(true).valign(gtk::Align::Start).build());
+    let avatar = adw::Avatar::builder().size(40).text(&sender_name).show_initials(true).valign(gtk::Align::Start).build();
+    if let Some(from) = item.latest.from.first() {
+        avatars::attach(&avatar, &from.email);
+    }
+    content.append(&avatar);
     content.append(&text);
     if item.unread {
         content.add_css_class("omb-unread");

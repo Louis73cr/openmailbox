@@ -39,6 +39,10 @@ export class RemoteMailCore implements MailCoreLike {
     return (text ? JSON.parse(text, noNulls) : undefined) as T;
   }
 
+  /** Any RPC of the server (settings that only exist there, such as the AI connector). */
+  rpc = <T>(method: string, ...args: unknown[]) => this.call<T>(method, ...args);
+  serverUrl = async () => (await this.access())?.url ?? null;
+
   /** Server events (SSE) for as long as the app runs; reconnects after a drop. */
   subscribe(listener: EventListener): void {
     const listen = async () => {

@@ -27,6 +27,7 @@ use tokio_stream::wrappers::BroadcastStream;
 
 mod auth;
 mod front;
+mod mcp;
 mod secrets;
 mod sync;
 pub use auth::{
@@ -130,7 +131,13 @@ impl App {
     async fn user(&self, headers: &HeaderMap) -> Result<Arc<UserCore>, Response> {
         self.check_access_token(headers)?;
         let (name, session) = self.caller(headers).await?;
-        let user = self.core_for(&name)?;
+        self.open_user(&name, session).await
+    }
+
+    /// `name`'s core, unlocked with the server key unless they are a password user (then only
+    /// their sign-in opens it).
+    async fn open_user(&self, name: &str, session: bool) -> Result<Arc<UserCore>, Response> {
+        let user = self.core_for(name)?;
         if !user.unlocked() {
             if session {
                 // Password user after a restart: the vault key is gone until they log in again.
@@ -771,6 +778,16 @@ async fn dispatch(user: &UserCore, method: &str, args: Vec<Value>) -> Result<Res
             reply(result)
         }
         "listMailboxes" => reply(core.list_mailboxes(arg(a)?).await),
+        // The AI connector (mcp.rs): its state, a new token (shown once), or none.
+        "mcpEnabled" => Json(mcp::enabled(&user.dir)).into_response(),
+        "mcpCreateToken" => match mcp::create_token(&user.dir, &user.name) {
+            Ok(token) => Json(token).into_response(),
+            Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+        },
+        "mcpRevoke" => match mcp::revoke(&user.dir) {
+            Ok(()) => Json(Value::Null).into_response(),
+            Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+        },
         "listThreads" => {
             reply(core.list_threads(arg(a)?, arg(a)?, arg(a)?, arg(a)?, arg(a)?).await)
         }
@@ -1423,6 +1440,7 @@ pub fn router(options: Options) -> Result<Router, String> {
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024));
     let api = Router::new()
         .route("/api/rpc/{method}", post(rpc))
+        .route("/api/mcp", post(mcp::endpoint))
         .route("/api/events", get(events))
         .route("/api/attachment/{email}/{index}", get(attachment))
         .route("/api/image", get(image))

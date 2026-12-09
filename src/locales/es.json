@@ -521,5 +521,25 @@
     "bytes": "{{value}} B",
     "kilobytes": "{{value}} KB",
     "megabytes": "{{value}} MB"
+  },
+  "ai": {
+    "title": "AI assistant (MCP)",
+    "description": "Lets an AI assistant (Claude, ChatGPT, Cursor…) read your mail over MCP: list folders, search, read a conversation. Read-only: it cannot send, delete or move anything.",
+    "status": "Connector",
+    "on": "On",
+    "off": "Off",
+    "endpoint": "MCP server address",
+    "token": "Access token",
+    "tokenOnce": "Copy it now: it will not be shown again. Give it to the assistant as an “Authorization: Bearer …” header.",
+    "claudeCode": "For Claude Code:",
+    "enable": "Turn on and create a token",
+    "newToken": "New token (replaces the old one)",
+    "revoke": "Turn off",
+    "revokeTitle": "Turn off the AI connector?",
+    "revokeMessage": "The current token will stop working.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "failed": "Failed",
+    "needsServer": "Available when the app is connected to an Open Mailbox server (Settings › Devices)."
   }
 }
