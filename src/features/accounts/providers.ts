@@ -3,7 +3,7 @@ import { Security, type ServerConfig } from '@openmailbox/mail-core';
 
 import { organizationDomain } from '@/utils/addresses';
 
-export type ProviderIdentifier = 'gmail' | 'icloud' | 'ovhcloud' | 'ionos' | 'yahoo' | 'other' | 'local';
+export type ProviderIdentifier = 'gmail' | 'icloud' | 'microsoft' | 'ovhcloud' | 'ionos' | 'yahoo' | 'other' | 'local';
 
 export interface BrandMark {
   background: string;
@@ -84,6 +84,28 @@ export const PROVIDERS: MailProvider[] = [
     },
     appPasswordHelp: 'https://support.apple.com/102654',
     servers: servers('imap.mail.me.com', 'smtp.mail.me.com', 587),
+  },
+  {
+    identifier: 'microsoft',
+    name: 'Microsoft',
+    domains: ['outlook.com', 'outlook.fr', 'hotmail.com', 'hotmail.fr', 'live.com', 'live.fr', 'msn.com'],
+    // ponytail: password sign-in only; Microsoft has refused passwords for IMAP/POP/SMTP since
+    // September 2024, so this mostly fails until OAuth (XOAUTH2 + an Entra app) is added.
+    brand: {
+      background: WHITE,
+      viewBox: '0 0 23 23',
+      scale: 0.62,
+      shapes: [
+        { fill: '#F25022', d: 'M1 1h10v10H1z' },
+        { fill: '#7FBA00', d: 'M12 1h10v10H12z' },
+        { fill: '#00A4EF', d: 'M1 12h10v10H1z' },
+        { fill: '#FFB900', d: 'M12 12h10v10H12z' },
+      ],
+    },
+    servers: {
+      ...servers('outlook.office365.com', 'smtp-mail.outlook.com', 587),
+      pop3: { host: 'outlook.office365.com', port: 995, security: Security.Tls },
+    },
   },
   { identifier: 'ovhcloud', name: 'OVHcloud', domains: [], brand: OVH_BRAND },
   {

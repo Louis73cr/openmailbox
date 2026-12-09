@@ -10,10 +10,11 @@ import {
 } from '@/features/accounts/providers';
 
 describe('providers', () => {
-  it('lists the providers in order, without Microsoft', () => {
+  it('lists the providers in order', () => {
     expect(PROVIDERS.map((provider) => provider.identifier)).toEqual([
       'gmail',
       'icloud',
+      'microsoft',
       'ovhcloud',
       'ionos',
       'yahoo',

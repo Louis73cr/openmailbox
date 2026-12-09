@@ -19,10 +19,9 @@ describe('onboarding', () => {
   it('welcomes the user with the list of providers', () => {
     renderWithProviders(<OnboardingScreen />);
     expect(screen.getByText('Welcome to Open Mailbox')).toBeOnTheScreen();
-    for (const name of ['Google', 'iCloud', 'OVHcloud', 'IONOS', 'Yahoo', 'Other']) {
+    for (const name of ['Google', 'iCloud', 'Microsoft', 'OVHcloud', 'IONOS', 'Yahoo', 'Other']) {
       expect(screen.getByRole('button', { name })).toBeOnTheScreen();
     }
-    expect(screen.queryByText(/microsoft|outlook/i)).toBeNull();
     expect(screen.getByRole('button', { name: 'Language' })).toBeOnTheScreen();
   });
 
