@@ -27,7 +27,7 @@ export function LinkPrompt({ link, accessoryId, onClose, onSave, onRemove }: Pro
   const { colors, dark } = useTheme();
   const mountId = useId();
   const [url, setUrl] = useState(link ?? '');
-  const [keyboard, setKeyboard] = useState(() => Keyboard.metrics()?.height ?? 0);
+  const [keyboard, setKeyboard] = useState(() => Keyboard.metrics?.()?.height ?? 0) // react-native-web has no metrics();
 
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', ({ endCoordinates }) => setKeyboard(endCoordinates.height));
