@@ -4,11 +4,20 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use mail_sync::Engine;
+/// Rust callers (mail-web): every account syncs its whole history, not the last 30 days.
+pub use mail_sync::set_full_history;
+
+pub mod device_sync;
+mod local_vault;
 
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(tag = "tag", content = "inner", rename_all_fields = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "tag", content = "inner", rename_all_fields = "camelCase")
+)]
 pub enum CoreError {
     #[error("network: {message}")]
     Network { message: String },
@@ -51,7 +60,10 @@ fn parse_ids(values: &[String]) -> CoreResult<Vec<i64>> {
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr)
+)]
 #[repr(u8)]
 pub enum Security {
     Tls,
@@ -59,7 +71,11 @@ pub enum Security {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct ServerEndpoint {
     pub host: String,
     pub port: u16,
@@ -67,15 +83,38 @@ pub struct ServerEndpoint {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct ServerConfig {
     pub imap: ServerEndpoint,
+    /// The provider's POP3 server, when known.
+    pub pop3: Option<ServerEndpoint>,
     pub smtp: ServerEndpoint,
     pub username: String,
 }
 
+/// Set on an account that receives mail with POP3 (from the server given as `imap`) instead of
+/// IMAP: the inbox is downloaded, every other folder exists only on the device.
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct Pop3Options {
+    /// Keep the messages on the server after downloading them, rather than deleting them there.
+    pub leave_on_server: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct AccountConfig {
     pub email: String,
     pub display_name: String,
@@ -85,7 +124,11 @@ pub struct AccountConfig {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Account {
     pub id: String,
     pub email: String,
@@ -94,10 +137,15 @@ pub struct Account {
     pub imap: ServerEndpoint,
     pub smtp: ServerEndpoint,
     pub color: u32,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub pop3: Option<Pop3Options>,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr)
+)]
 #[repr(u8)]
 pub enum MailboxRole {
     Inbox,
@@ -111,7 +159,11 @@ pub enum MailboxRole {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Mailbox {
     pub id: String,
     pub account_id: String,
@@ -125,14 +177,22 @@ pub struct Mailbox {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Address {
     pub name: Option<String>,
     pub email: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct EmailSummary {
     pub id: String,
     pub account_id: String,
@@ -150,7 +210,11 @@ pub struct EmailSummary {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct SearchHit {
     pub email: EmailSummary,
     pub mailbox_id: String,
@@ -158,7 +222,10 @@ pub struct SearchHit {
 
 /// Inbox categories, from the most to the least important.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr)
+)]
 #[repr(u8)]
 pub enum Category {
     Primary,
@@ -190,7 +257,11 @@ impl From<Category> for mail_model::Category {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct ThreadSummary {
     pub key: String,
     pub thread_id: String,
@@ -206,21 +277,33 @@ pub struct ThreadSummary {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct NewMessage {
     pub mailbox_id: String,
     pub email: EmailSummary,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct ThreadPage {
     pub threads: Vec<ThreadSummary>,
     pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Attachment {
     pub index: u32,
     pub filename: String,
@@ -229,7 +312,11 @@ pub struct Attachment {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct RenderedBody {
     pub html: Option<String>,
     pub text: String,
@@ -239,7 +326,11 @@ pub struct RenderedBody {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Unsubscribe {
     pub https_url: Option<String>,
     pub mailto: Option<String>,
@@ -247,14 +338,22 @@ pub struct Unsubscribe {
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(tag = "tag", content = "inner", rename_all_fields = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "tag", content = "inner", rename_all_fields = "camelCase")
+)]
 pub enum UnsubscribeOutcome {
     Done,
     OpenInBrowser { url: String },
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Draft {
     pub account_id: String,
     pub to: Vec<Address>,
@@ -269,7 +368,11 @@ pub struct Draft {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct OutgoingAttachment {
     pub path: String,
     pub filename: String,
@@ -277,7 +380,10 @@ pub struct OutgoingAttachment {
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr)
+)]
 #[repr(u8)]
 pub enum Keyword {
     Seen,
@@ -286,7 +392,11 @@ pub enum Keyword {
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(tag = "tag", content = "inner", rename_all_fields = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "tag", content = "inner", rename_all_fields = "camelCase")
+)]
 pub enum Destination {
     Mailbox { mailbox_id: String },
     Inbox,
@@ -311,7 +421,11 @@ impl Destination {
 
 /// Where a move left the messages; `target_mailbox_id` is absent when they were deleted for good.
 #[derive(Debug, Clone, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Relocation {
     pub email_ids: Vec<String>,
     pub target_mailbox_id: Option<String>,
@@ -327,14 +441,22 @@ impl From<mail_sync::Relocation> for Relocation {
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(tag = "tag", content = "inner", rename_all_fields = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "tag", content = "inner", rename_all_fields = "camelCase")
+)]
 pub enum ThreadScope {
     Unified,
     Mailbox { mailbox_id: String },
 }
 
 #[derive(Debug, Clone, Default, uniffi::Record)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct ThreadFilter {
     pub unread: bool,
     pub flagged: bool,
@@ -364,7 +486,10 @@ impl TryFrom<ThreadFilter> for mail_model::ThreadFilter {
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde_repr::Serialize_repr, serde_repr::Deserialize_repr)
+)]
 #[repr(u8)]
 pub enum SyncErrorKind {
     Network,
@@ -373,7 +498,11 @@ pub enum SyncErrorKind {
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(tag = "tag", content = "inner", rename_all_fields = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "tag", content = "inner", rename_all_fields = "camelCase")
+)]
 pub enum SyncStatus {
     Idle {
         last_synced_at: Option<f64>,
@@ -387,7 +516,11 @@ pub enum SyncStatus {
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(tag = "tag", content = "inner", rename_all_fields = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "tag", content = "inner", rename_all_fields = "camelCase")
+)]
 pub enum CoreEvent {
     MailboxesChanged {
         mailbox_ids: Vec<String>,
@@ -459,6 +592,10 @@ impl From<mail_model::Account> for Account {
             imap: account.imap.into(),
             smtp: account.smtp.into(),
             color: account.color,
+            pop3: match account.receiving {
+                mail_model::Receiving::Imap => None,
+                mail_model::Receiving::Pop3 { leave_on_server } => Some(Pop3Options { leave_on_server }),
+            },
         }
     }
 }
@@ -686,6 +823,21 @@ impl MailCore {
 impl MailCore {
     #[uniffi::constructor]
     pub fn open(data_directory: String) -> CoreResult<Arc<MailCore>> {
+        MailCore::open_encrypted(data_directory, None)
+    }
+
+    /// `key`: the 32-byte database key, or `None` for a plaintext database.
+    #[uniffi::constructor]
+    pub fn open_encrypted(
+        data_directory: String,
+        key: Option<Vec<u8>>,
+    ) -> CoreResult<Arc<MailCore>> {
+        let key: Option<[u8; 32]> = match key {
+            None => None,
+            Some(bytes) => Some(bytes.try_into().map_err(|_| CoreError::Storage {
+                message: "the database key must be 32 bytes".into(),
+            })?),
+        };
         let mut open_cores = OPEN_CORES
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -700,7 +852,11 @@ impl MailCore {
             .map_err(|error| CoreError::Storage {
                 message: error.to_string(),
             })?;
-        let engine = Engine::open(&PathBuf::from(&data_directory), runtime.handle().clone())?;
+        let engine = Engine::open_with_key(
+            &PathBuf::from(&data_directory),
+            runtime.handle().clone(),
+            key.as_ref(),
+        )?;
         let core = Arc::new(MailCore { engine, runtime });
         open_cores.insert(data_directory, core.clone());
         Ok(core)
@@ -717,18 +873,32 @@ impl MailCore {
             .await?;
         Ok(ServerConfig {
             imap: config.imap.into(),
+            pop3: config.pop3.map(Into::into),
             smtp: config.smtp.into(),
             username: config.username,
         })
     }
 
-    pub async fn add_account(&self, config: AccountConfig, secret: String) -> CoreResult<Account> {
+    /// `pop3`: receive with POP3 rather than IMAP.
+    #[uniffi::method(default(pop3))]
+    pub async fn add_account(
+        &self,
+        config: AccountConfig,
+        secret: String,
+        pop3: Option<Pop3Options>,
+    ) -> CoreResult<Account> {
         let config = mail_model::AccountConfig {
             email: config.email,
             display_name: config.display_name,
             username: config.username,
             imap: config.imap.into(),
             smtp: config.smtp.into(),
+            receiving: match pop3 {
+                None => mail_model::Receiving::Imap,
+                Some(options) => mail_model::Receiving::Pop3 {
+                    leave_on_server: options.leave_on_server,
+                },
+            },
         };
         let account = self
             .asynchronous(async move |engine| engine.add_account(config, secret).await)

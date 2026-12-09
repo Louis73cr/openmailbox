@@ -6,7 +6,7 @@
 import nativeModule from "./mail_ffi-ffi";
 import { type UniffiRustFutureContinuationCallback, type UniffiForeignFutureDroppedCallback, type UniffiForeignFutureDroppedCallbackStruct, type UniffiVTableCallbackInterfaceMailFfiEventListener,
 } from "./mail_ffi-ffi";
-import { type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, type UniffiReferenceHolder, type UniffiRustCallStatus, AbstractFfiConverterByteArray, Cursor, FfiConverterArray, FfiConverterBool, FfiConverterFloat64, FfiConverterObject, FfiConverterObjectWithCallbacks, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt32, FfiConverterUInt8, RustBuffer, UniffiAbstractObject, UniffiEnum, UniffiError, UniffiInternalError, UniffiResult, UniffiRustCaller, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiRustCallAsync, uniffiTraitInterfaceCall, uniffiTypeNameSymbol, variantOrdinalSymbol,
+import { type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, type UniffiReferenceHolder, type UniffiRustCallStatus, AbstractFfiConverterByteArray, Cursor, FfiConverterArray, FfiConverterArrayBuffer, FfiConverterBool, FfiConverterFloat64, FfiConverterObject, FfiConverterObjectWithCallbacks, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt32, FfiConverterUInt64, FfiConverterUInt8, RustBuffer, UniffiAbstractObject, UniffiEnum, UniffiError, UniffiInternalError, UniffiResult, UniffiRustCaller, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiRustCallAsync, uniffiTraitInterfaceCall, uniffiTypeNameSymbol, variantOrdinalSymbol,
 } from "@ubjs/core";
 const uniffiCaller = new UniffiRustCaller(() => ({ code: 0 }));
 
@@ -18,6 +18,375 @@ const uniffiIsDebug =
   false;
 
 // Public interface members begin here.
+
+/**
+ * Opens with `current` (another method: a passkey is never the only one), then adds a passkey
+ * slot. `output` is the PRF result of `credential_id` on `salt` (32 random bytes picked before
+ * asking the authenticator, e.g. `vault_random_key`). Returns the header to persist.
+ */
+export async function vaultAddPrfSlot(headerJson: string, current: VaultUnlock, credentialId: ArrayBuffer, salt: ArrayBuffer, name: string, output: ArrayBuffer, asyncOpts_?: { signal: AbortSignal }): Promise<string> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_add_prf_slot(FfiConverterString.lower(headerJson, nativeModule().rustbuffer_alloc),FfiConverterTypeVaultUnlock.lower(current, nativeModule().rustbuffer_alloc),FfiConverterArrayBuffer.lower(credentialId, nativeModule().rustbuffer_alloc),FfiConverterArrayBuffer.lower(salt, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),FfiConverterArrayBuffer.lower(output, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterString.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Opens with `current`, then gives the vault a fresh 24-word recovery slot (replacing any previous
+ * one, whose words stop working). Returns the header to persist and the words.
+ */
+export async function vaultAddRecoverySlot(headerJson: string, current: VaultUnlock, asyncOpts_?: { signal: AbortSignal }): Promise<VaultRecovery> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_add_recovery_slot(FfiConverterString.lower(headerJson, nativeModule().rustbuffer_alloc),FfiConverterTypeVaultUnlock.lower(current, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeVaultRecovery.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * A new vault with a fresh random database key, openable by `how`.
+ */
+export async function vaultCreate(how: VaultUnlock, asyncOpts_?: { signal: AbortSignal }): Promise<OpenedVault> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_create(FfiConverterTypeVaultUnlock.lower(how, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeOpenedVault.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Turns local encryption off: decrypts `<data_directory>/mail.db` in place (verified copy, then
+ * rename). Call before the database is opened. Already plaintext: no-op; wrong key: `Storage` error.
+ */
+export async function vaultDecryptDatabase(dataDirectory: string, key: ArrayBuffer, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_decrypt_database(FfiConverterString.lower(dataDirectory, nativeModule().rustbuffer_alloc),FfiConverterArrayBuffer.lower(key, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Whether the 24 words can open this vault.
+ */
+export function vaultHasRecovery(headerJson: string): boolean /*throws*/ {
+    return FfiConverterBool.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_has_recovery(
+        FfiConverterString.lower(headerJson, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+
+/**
+ * Inverse of `vault_seal_secret`; `CoreError::Auth` with another key or account.
+ */
+export function vaultOpenSecret(databaseKey: ArrayBuffer, accountId: string, sealed: ArrayBuffer): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_open_secret(
+        FfiConverterArrayBuffer.lower(databaseKey, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(accountId, nativeModule().rustbuffer_alloc),
+        FfiConverterArrayBuffer.lower(sealed, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * The passkeys that can open this vault.
+ */
+export function vaultPrfSlots(headerJson: string): Array<VaultPasskey> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_prf_slots(
+        FfiConverterString.lower(headerJson, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeVaultPasskey.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * 32 random bytes from the OS generator, for keys the app keeps in the keystore.
+ */
+export function vaultRandomKey(): ArrayBuffer /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_random_key(
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterArrayBuffer.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * Drops a passkey slot; needs no secret (the other methods stay). Returns the header to persist.
+ */
+export function vaultRemovePrfSlot(headerJson: string, credentialId: ArrayBuffer): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_remove_prf_slot(
+        FfiConverterString.lower(headerJson, nativeModule().rustbuffer_alloc),
+        FfiConverterArrayBuffer.lower(credentialId, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * Opens with `current`, then makes `next` the only unlock method (recovery and passkey slots are kept).
+ * The database key does not change. Returns the header to persist.
+ */
+export async function vaultReplaceMethod(headerJson: string, current: VaultUnlock, next: VaultUnlock, asyncOpts_?: { signal: AbortSignal }): Promise<string> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_replace_method(FfiConverterString.lower(headerJson, nativeModule().rustbuffer_alloc),FfiConverterTypeVaultUnlock.lower(current, nativeModule().rustbuffer_alloc),FfiConverterTypeVaultUnlock.lower(next, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterString.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+/**
+ * Seals an account password under a key derived from the database key, so the keystore copy is
+ * useless without unlocking the vault. Bound to `account_id`.
+ */
+export function vaultSealSecret(databaseKey: ArrayBuffer, accountId: string, secret: string): ArrayBuffer /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_seal_secret(
+        FfiConverterArrayBuffer.lower(databaseKey, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(accountId, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(secret, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterArrayBuffer.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * The database key. `CoreError::Auth` when the secret is wrong.
+ */
+export async function vaultUnlock(headerJson: string, how: VaultUnlock, asyncOpts_?: { signal: AbortSignal }): Promise<ArrayBuffer> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_func_vault_unlock(FfiConverterString.lower(headerJson, nativeModule().rustbuffer_alloc),FfiConverterTypeVaultUnlock.lower(how, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterArrayBuffer.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
 
 // Hermes (React Native ≥ 0.74) ships TextEncoder and encodeInto, but not
 // TextDecoder. For single-string decode (bytesToString), we polyfill via the
@@ -72,8 +441,8 @@ const stringConverter = (() => {
 const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
 
 export enum Security {
-    Tls,
-    StartTls
+    Tls = 0,
+    StartTls = 1
 }
 
 const FfiConverterTypeSecurity = (() => {
@@ -146,6 +515,52 @@ const FfiConverterTypeServerEndpoint = (() => {
     return new FFIConverter();
 })();
 
+/**
+ * Set on an account that receives mail with POP3 (from the server given as `imap`) instead of
+ * IMAP: the inbox is downloaded, every other folder exists only on the device.
+ */
+export type Pop3Options = {
+    /**
+     * Keep the messages on the server after downloading them, rather than deleting them there.
+     */
+    leaveOnServer: boolean
+}
+
+/**
+ * Generated factory for {@link Pop3Options} record objects.
+ */
+export const Pop3Options = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<Pop3Options, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<Pop3Options>,
+    });
+})();
+
+const FfiConverterTypePop3Options = (() => {
+    type TypeName = Pop3Options;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                leaveOnServer: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterBool.writeIntoCursor(value.leaveOnServer, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterBool.allocationSize(value.leaveOnServer);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
 export type Account = {
     id: string,
     email: string,
@@ -153,7 +568,8 @@ export type Account = {
     username: string,
     imap: ServerEndpoint,
     smtp: ServerEndpoint,
-    color: number
+    color: number,
+    pop3?: Pop3Options
 }
 
 /**
@@ -183,7 +599,8 @@ const FfiConverterTypeAccount = (() => {
                 username: FfiConverterString.readFromCursor(c), 
                 imap: FfiConverterTypeServerEndpoint.readFromCursor(c), 
                 smtp: FfiConverterTypeServerEndpoint.readFromCursor(c), 
-                color: FfiConverterUInt32.readFromCursor(c)
+                color: FfiConverterUInt32.readFromCursor(c), 
+                pop3: FfiConverterOptionalTypePop3Options.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: Cursor): void {
@@ -194,6 +611,7 @@ const FfiConverterTypeAccount = (() => {
             FfiConverterTypeServerEndpoint.writeIntoCursor(value.imap, c);
             FfiConverterTypeServerEndpoint.writeIntoCursor(value.smtp, c);
             FfiConverterUInt32.writeIntoCursor(value.color, c);
+            FfiConverterOptionalTypePop3Options.writeIntoCursor(value.pop3, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterString.allocationSize(value.id) +
@@ -202,7 +620,8 @@ const FfiConverterTypeAccount = (() => {
              FfiConverterString.allocationSize(value.username) +
              FfiConverterTypeServerEndpoint.allocationSize(value.imap) +
              FfiConverterTypeServerEndpoint.allocationSize(value.smtp) +
-             FfiConverterUInt32.allocationSize(value.color);
+             FfiConverterUInt32.allocationSize(value.color) +
+             FfiConverterOptionalTypePop3Options.allocationSize(value.pop3);
             
         }
     };
@@ -352,6 +771,71 @@ const FfiConverterTypeAttachment = (() => {
              FfiConverterString.allocationSize(value.filename) +
              FfiConverterString.allocationSize(value.mimeType) +
              FfiConverterFloat64.allocationSize(value.size);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export type ChainStatus = {
+    member: boolean,
+    /**
+     * Short code of the chain (e.g. `3fa9c-01b7e`): equal on both screens when adding by QR.
+     */
+    chainCode?: string,
+    fingerprint: string,
+    length: bigint,
+    epoch: bigint,
+    /**
+     * Unix seconds of the last pull that verified the whole chain ("last verified sync"); 0 = never.
+     */
+    lastVerified: bigint
+}
+
+/**
+ * Generated factory for {@link ChainStatus} record objects.
+ */
+export const ChainStatus = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<ChainStatus, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<ChainStatus>,
+    });
+})();
+
+const FfiConverterTypeChainStatus = (() => {
+    type TypeName = ChainStatus;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                member: FfiConverterBool.readFromCursor(c), 
+                chainCode: FfiConverterOptionalString.readFromCursor(c), 
+                fingerprint: FfiConverterString.readFromCursor(c), 
+                length: FfiConverterUInt64.readFromCursor(c), 
+                epoch: FfiConverterUInt64.readFromCursor(c), 
+                lastVerified: FfiConverterUInt64.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterBool.writeIntoCursor(value.member, c);
+            FfiConverterOptionalString.writeIntoCursor(value.chainCode, c);
+            FfiConverterString.writeIntoCursor(value.fingerprint, c);
+            FfiConverterUInt64.writeIntoCursor(value.length, c);
+            FfiConverterUInt64.writeIntoCursor(value.epoch, c);
+            FfiConverterUInt64.writeIntoCursor(value.lastVerified, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterBool.allocationSize(value.member) +
+             FfiConverterOptionalString.allocationSize(value.chainCode) +
+             FfiConverterString.allocationSize(value.fingerprint) +
+             FfiConverterUInt64.allocationSize(value.length) +
+             FfiConverterUInt64.allocationSize(value.epoch) +
+             FfiConverterUInt64.allocationSize(value.lastVerified);
             
         }
     };
@@ -568,14 +1052,14 @@ const FfiConverterTypeEmailSummary = (() => {
 })();
 
 export enum MailboxRole {
-    Inbox,
-    Sent,
-    Drafts,
-    Trash,
-    Junk,
-    Archive,
-    All,
-    Flagged
+    Inbox = 0,
+    Sent = 1,
+    Drafts = 2,
+    Trash = 3,
+    Junk = 4,
+    Archive = 5,
+    All = 6,
+    Flagged = 7
 }
 
 const FfiConverterTypeMailboxRole = (() => {
@@ -721,6 +1205,55 @@ const FfiConverterTypeNewMessage = (() => {
         allocationSize(value: TypeName): number {
             return FfiConverterString.allocationSize(value.mailboxId) +
              FfiConverterTypeEmailSummary.allocationSize(value.email);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export type OpenedVault = {
+    /**
+     * Persist it; it is not secret.
+     */
+    headerJson: string,
+    /**
+     * The database key, for `MailCore::open_encrypted`.
+     */
+    key: ArrayBuffer
+}
+
+/**
+ * Generated factory for {@link OpenedVault} record objects.
+ */
+export const OpenedVault = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<OpenedVault, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<OpenedVault>,
+    });
+})();
+
+const FfiConverterTypeOpenedVault = (() => {
+    type TypeName = OpenedVault;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                headerJson: FfiConverterString.readFromCursor(c), 
+                key: FfiConverterArrayBuffer.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.headerJson, c);
+            FfiConverterArrayBuffer.writeIntoCursor(value.key, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.headerJson) +
+             FfiConverterArrayBuffer.allocationSize(value.key);
             
         }
     };
@@ -920,6 +1453,10 @@ const FfiConverterTypeSearchHit = (() => {
 
 export type ServerConfig = {
     imap: ServerEndpoint,
+    /**
+     * The provider's POP3 server, when known.
+     */
+    pop3?: ServerEndpoint,
     smtp: ServerEndpoint,
     username: string
 }
@@ -946,19 +1483,172 @@ const FfiConverterTypeServerConfig = (() => {
         readFromCursor(c: Cursor): TypeName {
             return {
                 imap: FfiConverterTypeServerEndpoint.readFromCursor(c), 
+                pop3: FfiConverterOptionalTypeServerEndpoint.readFromCursor(c), 
                 smtp: FfiConverterTypeServerEndpoint.readFromCursor(c), 
                 username: FfiConverterString.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: Cursor): void {
             FfiConverterTypeServerEndpoint.writeIntoCursor(value.imap, c);
+            FfiConverterOptionalTypeServerEndpoint.writeIntoCursor(value.pop3, c);
             FfiConverterTypeServerEndpoint.writeIntoCursor(value.smtp, c);
             FfiConverterString.writeIntoCursor(value.username, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterTypeServerEndpoint.allocationSize(value.imap) +
+             FfiConverterOptionalTypeServerEndpoint.allocationSize(value.pop3) +
              FfiConverterTypeServerEndpoint.allocationSize(value.smtp) +
              FfiConverterString.allocationSize(value.username);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export type SyncDeviceInfo = {
+    /**
+     * 64 hex chars: BLAKE3 of the device's public keys.
+     */
+    fingerprint: string,
+    isSelf: boolean,
+    /**
+     * The device of the 24 words.
+     */
+    isRecovery: boolean
+}
+
+/**
+ * Generated factory for {@link SyncDeviceInfo} record objects.
+ */
+export const SyncDeviceInfo = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<SyncDeviceInfo, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<SyncDeviceInfo>,
+    });
+})();
+
+const FfiConverterTypeSyncDeviceInfo = (() => {
+    type TypeName = SyncDeviceInfo;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                fingerprint: FfiConverterString.readFromCursor(c), 
+                isSelf: FfiConverterBool.readFromCursor(c), 
+                isRecovery: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.fingerprint, c);
+            FfiConverterBool.writeIntoCursor(value.isSelf, c);
+            FfiConverterBool.writeIntoCursor(value.isRecovery, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.fingerprint) +
+             FfiConverterBool.allocationSize(value.isSelf) +
+             FfiConverterBool.allocationSize(value.isRecovery);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * One field of the synced state. `value: None` deletes it (in `push`).
+ */
+export type SyncRecord = {
+    object: string,
+    field: string,
+    value?: string
+}
+
+/**
+ * Generated factory for {@link SyncRecord} record objects.
+ */
+export const SyncRecord = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<SyncRecord, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<SyncRecord>,
+    });
+})();
+
+const FfiConverterTypeSyncRecord = (() => {
+    type TypeName = SyncRecord;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                object: FfiConverterString.readFromCursor(c), 
+                field: FfiConverterString.readFromCursor(c), 
+                value: FfiConverterOptionalString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.object, c);
+            FfiConverterString.writeIntoCursor(value.field, c);
+            FfiConverterOptionalString.writeIntoCursor(value.value, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.object) +
+             FfiConverterString.allocationSize(value.field) +
+             FfiConverterOptionalString.allocationSize(value.value);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * Where the chain lives: the server URL (e.g. `https://mail.example.org`) and a bearer token
+ * (session or OIDC access token), as for the mail-web RPC.
+ */
+export type SyncServer = {
+    url: string,
+    token?: string
+}
+
+/**
+ * Generated factory for {@link SyncServer} record objects.
+ */
+export const SyncServer = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<SyncServer, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<SyncServer>,
+    });
+})();
+
+const FfiConverterTypeSyncServer = (() => {
+    type TypeName = SyncServer;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                url: FfiConverterString.readFromCursor(c), 
+                token: FfiConverterOptionalString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.url, c);
+            FfiConverterOptionalString.writeIntoCursor(value.token, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.url) +
+             FfiConverterOptionalString.allocationSize(value.token);
             
         }
     };
@@ -1036,10 +1726,10 @@ const FfiConverterTypeThreadFilter = (() => {
  * Inbox categories, from the most to the least important.
  */
 export enum Category {
-    Primary,
-    Transactions,
-    Updates,
-    Promotions
+    Primary = 0,
+    Transactions = 1,
+    Updates = 2,
+    Promotions = 3
 }
 
 const FfiConverterTypeCategory = (() => {
@@ -1185,6 +1875,105 @@ const FfiConverterTypeThreadPage = (() => {
         allocationSize(value: TypeName): number {
             return FfiConverterSequenceTypeThreadSummary.allocationSize(value.threads) +
              FfiConverterOptionalString.allocationSize(value.nextCursor);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * A passkey slot of the vault (not secret): what `navigator.credentials.get` needs.
+ */
+export type VaultPasskey = {
+    credentialId: ArrayBuffer,
+    salt: ArrayBuffer,
+    name: string
+}
+
+/**
+ * Generated factory for {@link VaultPasskey} record objects.
+ */
+export const VaultPasskey = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<VaultPasskey, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<VaultPasskey>,
+    });
+})();
+
+const FfiConverterTypeVaultPasskey = (() => {
+    type TypeName = VaultPasskey;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                credentialId: FfiConverterArrayBuffer.readFromCursor(c), 
+                salt: FfiConverterArrayBuffer.readFromCursor(c), 
+                name: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterArrayBuffer.writeIntoCursor(value.credentialId, c);
+            FfiConverterArrayBuffer.writeIntoCursor(value.salt, c);
+            FfiConverterString.writeIntoCursor(value.name, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterArrayBuffer.allocationSize(value.credentialId) +
+             FfiConverterArrayBuffer.allocationSize(value.salt) +
+             FfiConverterString.allocationSize(value.name);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+export type VaultRecovery = {
+    /**
+     * Persist it; it is not secret.
+     */
+    headerJson: string,
+    /**
+     * Show once; `VaultUnlock::Recovery` opens the vault with them.
+     */
+    words: string
+}
+
+/**
+ * Generated factory for {@link VaultRecovery} record objects.
+ */
+export const VaultRecovery = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<VaultRecovery, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<VaultRecovery>,
+    });
+})();
+
+const FfiConverterTypeVaultRecovery = (() => {
+    type TypeName = VaultRecovery;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            return {
+                headerJson: FfiConverterString.readFromCursor(c), 
+                words: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            FfiConverterString.writeIntoCursor(value.headerJson, c);
+            FfiConverterString.writeIntoCursor(value.words, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.headerJson) +
+             FfiConverterString.allocationSize(value.words);
             
         }
     };
@@ -1526,9 +2315,9 @@ const FfiConverterTypeCoreError = (() => {
 })();
 
 export enum SyncErrorKind {
-    Network,
-    Auth,
-    Server
+    Network = 0,
+    Auth = 1,
+    Server = 2
 }
 
 const FfiConverterTypeSyncErrorKind = (() => {
@@ -2255,9 +3044,9 @@ const FfiConverterTypeDestination = (() => {
 })();
 
 export enum Keyword {
-    Seen,
-    Flagged,
-    Answered
+    Seen = 0,
+    Flagged = 1,
+    Answered = 2
 }
 
 const FfiConverterTypeKeyword = (() => {
@@ -2533,6 +3322,296 @@ const FfiConverterTypeUnsubscribeOutcome = (() => {
     return new FFIConverter();
 })();
 
+
+// Enum: VaultUnlock
+export enum VaultUnlock_Tags {
+    Passphrase = "Passphrase",
+    Keystore = "Keystore",
+    Pin = "Pin",
+    Prf = "Prf",
+    Recovery = "Recovery"
+}
+/**
+ * Secret presented to create or open a slot. Keys and hardware secrets are 32 bytes.
+ */
+export const VaultUnlock = (() => {
+
+    type Passphrase__interface = {
+        tag: VaultUnlock_Tags.Passphrase;
+        inner: 
+Readonly<{passphrase: string}>
+    };
+    class Passphrase_ extends UniffiEnum implements Passphrase__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "VaultUnlock";
+        readonly tag = VaultUnlock_Tags.Passphrase;
+        readonly inner: 
+Readonly<{passphrase: string}>;
+        constructor(
+inner: {passphrase: string }) {
+            super("VaultUnlock", "Passphrase");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {passphrase: string }): Passphrase_ {
+            return new Passphrase_(inner);
+        }
+
+        static instanceOf(obj: any): obj is Passphrase_ {
+            return obj.tag === VaultUnlock_Tags.Passphrase;
+        }
+
+    }
+
+    type Keystore__interface = {
+        tag: VaultUnlock_Tags.Keystore;
+        inner: 
+Readonly<{key: ArrayBuffer}>
+    };
+    class Keystore_ extends UniffiEnum implements Keystore__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "VaultUnlock";
+        readonly tag = VaultUnlock_Tags.Keystore;
+        readonly inner: 
+Readonly<{key: ArrayBuffer}>;
+        constructor(
+inner: {key: ArrayBuffer }) {
+            super("VaultUnlock", "Keystore");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {key: ArrayBuffer }): Keystore_ {
+            return new Keystore_(inner);
+        }
+
+        static instanceOf(obj: any): obj is Keystore_ {
+            return obj.tag === VaultUnlock_Tags.Keystore;
+        }
+
+    }
+
+    type Pin__interface = {
+        tag: VaultUnlock_Tags.Pin;
+        inner: 
+Readonly<{pin: string; hardwareSecret: ArrayBuffer}>
+    };
+    class Pin_ extends UniffiEnum implements Pin__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "VaultUnlock";
+        readonly tag = VaultUnlock_Tags.Pin;
+        readonly inner: 
+Readonly<{pin: string; hardwareSecret: ArrayBuffer}>;
+        constructor(
+inner: {pin: string; hardwareSecret: ArrayBuffer }) {
+            super("VaultUnlock", "Pin");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {pin: string; hardwareSecret: ArrayBuffer }): Pin_ {
+            return new Pin_(inner);
+        }
+
+        static instanceOf(obj: any): obj is Pin_ {
+            return obj.tag === VaultUnlock_Tags.Pin;
+        }
+
+    }
+
+    type Prf__interface = {
+        tag: VaultUnlock_Tags.Prf;
+        inner: 
+Readonly<{credentialId: ArrayBuffer; output: ArrayBuffer}>
+    };
+    /**
+     * The WebAuthn PRF output (32 bytes) of this passkey on its slot's salt.
+     */
+    class Prf_ extends UniffiEnum implements Prf__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "VaultUnlock";
+        readonly tag = VaultUnlock_Tags.Prf;
+        readonly inner: 
+Readonly<{credentialId: ArrayBuffer; output: ArrayBuffer}>;
+        constructor(
+inner: {credentialId: ArrayBuffer; output: ArrayBuffer }) {
+            super("VaultUnlock", "Prf");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {credentialId: ArrayBuffer; output: ArrayBuffer }): Prf_ {
+            return new Prf_(inner);
+        }
+
+        static instanceOf(obj: any): obj is Prf_ {
+            return obj.tag === VaultUnlock_Tags.Prf;
+        }
+
+    }
+
+    type Recovery__interface = {
+        tag: VaultUnlock_Tags.Recovery;
+        inner: 
+Readonly<{words: string}>
+    };
+    /**
+     * The 24 words of the vault's recovery slot (`vault_add_recovery_slot`).
+     */
+    class Recovery_ extends UniffiEnum implements Recovery__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "VaultUnlock";
+        readonly tag = VaultUnlock_Tags.Recovery;
+        readonly inner: 
+Readonly<{words: string}>;
+        constructor(
+inner: {words: string }) {
+            super("VaultUnlock", "Recovery");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {words: string }): Recovery_ {
+            return new Recovery_(inner);
+        }
+
+        static instanceOf(obj: any): obj is Recovery_ {
+            return obj.tag === VaultUnlock_Tags.Recovery;
+        }
+
+    }
+
+    function instanceOf(obj: any): obj is VaultUnlock {
+        return obj[uniffiTypeNameSymbol] === "VaultUnlock";
+    }
+
+    return Object.freeze({
+        instanceOf,
+  Passphrase: Passphrase_, 
+  Keystore: Keystore_, 
+  Pin: Pin_, 
+  Prf: Prf_, 
+  Recovery: Recovery_
+    });
+
+})();
+/**
+ * Secret presented to create or open a slot. Keys and hardware secrets are 32 bytes.
+ */
+export type VaultUnlock = InstanceType<
+    typeof VaultUnlock['Passphrase' | 'Keystore' | 'Pin' | 'Prf' | 'Recovery']
+>;
+
+// FfiConverter for enum VaultUnlock
+const FfiConverterTypeVaultUnlock = (() => {
+    type TypeName = VaultUnlock;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: Cursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return new VaultUnlock.Passphrase({passphrase: FfiConverterString.readFromCursor(c) });
+                case 2: return new VaultUnlock.Keystore({key: FfiConverterArrayBuffer.readFromCursor(c) });
+                case 3: return new VaultUnlock.Pin({pin: FfiConverterString.readFromCursor(c), hardwareSecret: FfiConverterArrayBuffer.readFromCursor(c) });
+                case 4: return new VaultUnlock.Prf({credentialId: FfiConverterArrayBuffer.readFromCursor(c), output: FfiConverterArrayBuffer.readFromCursor(c) });
+                case 5: return new VaultUnlock.Recovery({words: FfiConverterString.readFromCursor(c) });
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: Cursor): void {
+            switch (value.tag) {
+                case VaultUnlock_Tags.Passphrase: {
+                    c.writeI32(1);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.passphrase, c);
+                    return;
+                }
+                case VaultUnlock_Tags.Keystore: {
+                    c.writeI32(2);
+                    const inner = value.inner;
+                    FfiConverterArrayBuffer.writeIntoCursor(inner.key, c);
+                    return;
+                }
+                case VaultUnlock_Tags.Pin: {
+                    c.writeI32(3);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.pin, c);
+                    FfiConverterArrayBuffer.writeIntoCursor(inner.hardwareSecret, c);
+                    return;
+                }
+                case VaultUnlock_Tags.Prf: {
+                    c.writeI32(4);
+                    const inner = value.inner;
+                    FfiConverterArrayBuffer.writeIntoCursor(inner.credentialId, c);
+                    FfiConverterArrayBuffer.writeIntoCursor(inner.output, c);
+                    return;
+                }
+                case VaultUnlock_Tags.Recovery: {
+                    c.writeI32(5);
+                    const inner = value.inner;
+                    FfiConverterString.writeIntoCursor(inner.words, c);
+                    return;
+                }
+                default:
+                    // Throwing from here means that VaultUnlock_Tags hasn't matched an ordinal.
+                    throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        allocationSize(value: TypeName): number {
+            switch (value.tag) {
+                case VaultUnlock_Tags.Passphrase: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.passphrase);
+                    return size;
+                }
+                case VaultUnlock_Tags.Keystore: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterArrayBuffer.allocationSize(inner.key);
+                    return size;
+                }
+                case VaultUnlock_Tags.Pin: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.pin);
+                    size += FfiConverterArrayBuffer.allocationSize(inner.hardwareSecret);
+                    return size;
+                }
+                case VaultUnlock_Tags.Prf: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterArrayBuffer.allocationSize(inner.credentialId);
+                    size += FfiConverterArrayBuffer.allocationSize(inner.output);
+                    return size;
+                }
+                case VaultUnlock_Tags.Recovery: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterString.allocationSize(inner.words);
+                    return size;
+                }
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+    }
+    return new FFIConverter();
+})();
+
 export interface EventListener {
     
     onEvent(event: CoreEvent): void;
@@ -2682,7 +3761,10 @@ const uniffiCallbackInterfaceEventListener: { vtable: any; register: () => void;
 
 export interface MailCoreLike {
     
-    addAccount(config: AccountConfig, secret: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<Account>;
+/**
+ * `pop3`: receive with POP3 rather than IMAP.
+ */
+    addAccount(config: AccountConfig, secret: string, pop3: Pop3Options | undefined, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<Account>;
     body(emailId: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<RenderedBody>;
 /**
  * Syncs the inboxes within `budget_ms` and returns the unread messages not notified yet.
@@ -2754,16 +3836,35 @@ private constructor(pointer: UniffiHandle) {
     ));
     }
     
+/**
+ * `key`: the 32-byte database key, or `None` for a plaintext database.
+ */
+    static openEncrypted(dataDirectory: string, key: ArrayBuffer | undefined): MailCoreLike /*throws*/ {
+    return FfiConverterTypeMailCore.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_constructor_mailcore_open_encrypted(
+        FfiConverterString.lower(dataDirectory, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(key, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
 
     
-    async addAccount(config: AccountConfig, secret: string, asyncOpts_?: { signal: AbortSignal }): Promise<Account> /*throws*/ {
+/**
+ * `pop3`: receive with POP3 rather than IMAP.
+ */
+    async addAccount(config: AccountConfig, secret: string, pop3: Pop3Options | undefined = undefined, asyncOpts_?: { signal: AbortSignal }): Promise<Account> /*throws*/ {
     const __stack = uniffiIsDebug ? new Error().stack : undefined;
     try {
         return await uniffiRustCallAsync(
             /*rustCaller:*/ uniffiCaller,
             /*rustFutureFunc:*/ () => {
                 return nativeModule().ubrn_uniffi_mail_ffi_fn_method_mailcore_add_account(
-                    uniffiTypeMailCoreObjectFactory.clonePointer(this),FfiConverterTypeAccountConfig.lower(config, nativeModule().rustbuffer_alloc),FfiConverterString.lower(secret, nativeModule().rustbuffer_alloc)
+                    uniffiTypeMailCoreObjectFactory.clonePointer(this),FfiConverterTypeAccountConfig.lower(config, nativeModule().rustbuffer_alloc),FfiConverterString.lower(secret, nativeModule().rustbuffer_alloc),FfiConverterOptionalTypePop3Options.lower(pop3, nativeModule().rustbuffer_alloc)
                 );
             },
             /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
@@ -3704,6 +4805,533 @@ const uniffiTypeMailCoreObjectFactory: UniffiObjectFactory<MailCoreLike> = (() =
 }})();
 const FfiConverterTypeMailCore = new FfiConverterObject(uniffiTypeMailCoreObjectFactory);
 
+export interface SyncDeviceLike {
+    
+/**
+ * Member device: adds the device whose QR was scanned (its keys checked against the QR
+ * fingerprint). Returns the added fingerprint.
+ */
+    addDeviceFromQr(server: SyncServer, qr: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<string>;
+/**
+ * Starts a new chain on the server with this device; returns the 24-word recovery phrase,
+ * to show once (it is not kept). Fails if the user already has a chain.
+ */
+    createChain(server: SyncServer, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<string>;
+/**
+ * Chain members with their fingerprints (the "Devices" screen).
+ */
+    devices(): Array<SyncDeviceInfo>;
+/**
+ * New device: publishes its public keys for 10 minutes and returns the text to show as a QR.
+ * Then `pull` until `member` (and compare `chain_code` with the scanning device).
+ */
+    offerQr(server: SyncServer, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<string>;
+/**
+ * Fetches and verifies new blocks; updates the last verified sync time.
+ */
+    pull(server: SyncServer, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<ChainStatus>;
+/**
+ * Pulls, then writes these field changes in one encrypted block (no-op when empty).
+ */
+    push(server: SyncServer, records: Array<SyncRecord>, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<ChainStatus>;
+/**
+ * Current synced state (last writer wins per field), as of the last pull.
+ */
+    records(): Array<SyncRecord>;
+/**
+ * Joins the user's chain with the 24-word phrase (this device is added by the recovery device).
+ */
+    restore(server: SyncServer, words: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<ChainStatus>;
+/**
+ * Removes a device (fingerprint, 64 hex chars), rotates the epoch key and re-writes the
+ * current state under it: the removed device reads nothing new.
+ */
+    revoke(server: SyncServer, fingerprint: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<ChainStatus>;
+/**
+ * Membership, chain code, length and last verified sync time, from local state.
+ */
+    status(): ChainStatus;
+}
+/**
+ * @deprecated Use `SyncDeviceLike` instead.
+ */
+export type SyncDeviceInterface = SyncDeviceLike;
+
+
+export class SyncDevice extends UniffiAbstractObject implements SyncDeviceLike {
+
+    readonly [uniffiTypeNameSymbol] = "SyncDevice";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeSyncDeviceObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Opens this device's sync state in `data_directory`, sealed under `key` (32 bytes, the local
+ * vault key); generates the device keys on first use.
+ */
+    static open(dataDirectory: string, key: ArrayBuffer): SyncDeviceLike /*throws*/ {
+    return FfiConverterTypeSyncDevice.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_constructor_syncdevice_open(
+        FfiConverterString.lower(dataDirectory, nativeModule().rustbuffer_alloc),
+        FfiConverterArrayBuffer.lower(key, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * Member device: adds the device whose QR was scanned (its keys checked against the QR
+ * fingerprint). Returns the added fingerprint.
+ */
+    async addDeviceFromQr(server: SyncServer, qr: string, asyncOpts_?: { signal: AbortSignal }): Promise<string> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_add_device_from_qr(
+                    uniffiTypeSyncDeviceObjectFactory.clonePointer(this),FfiConverterTypeSyncServer.lower(server, nativeModule().rustbuffer_alloc),FfiConverterString.lower(qr, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterString.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Starts a new chain on the server with this device; returns the 24-word recovery phrase,
+ * to show once (it is not kept). Fails if the user already has a chain.
+ */
+    async createChain(server: SyncServer, asyncOpts_?: { signal: AbortSignal }): Promise<string> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_create_chain(
+                    uniffiTypeSyncDeviceObjectFactory.clonePointer(this),FfiConverterTypeSyncServer.lower(server, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterString.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Chain members with their fingerprints (the "Devices" screen).
+ */
+    devices(): Array<SyncDeviceInfo> {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_devices(
+                uniffiTypeSyncDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeSyncDeviceInfo.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * New device: publishes its public keys for 10 minutes and returns the text to show as a QR.
+ * Then `pull` until `member` (and compare `chain_code` with the scanning device).
+ */
+    async offerQr(server: SyncServer, asyncOpts_?: { signal: AbortSignal }): Promise<string> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_offer_qr(
+                    uniffiTypeSyncDeviceObjectFactory.clonePointer(this),FfiConverterTypeSyncServer.lower(server, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterString.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Fetches and verifies new blocks; updates the last verified sync time.
+ */
+    async pull(server: SyncServer, asyncOpts_?: { signal: AbortSignal }): Promise<ChainStatus> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_pull(
+                    uniffiTypeSyncDeviceObjectFactory.clonePointer(this),FfiConverterTypeSyncServer.lower(server, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeChainStatus.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Pulls, then writes these field changes in one encrypted block (no-op when empty).
+ */
+    async push(server: SyncServer, records: Array<SyncRecord>, asyncOpts_?: { signal: AbortSignal }): Promise<ChainStatus> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_push(
+                    uniffiTypeSyncDeviceObjectFactory.clonePointer(this),FfiConverterTypeSyncServer.lower(server, nativeModule().rustbuffer_alloc),FfiConverterSequenceTypeSyncRecord.lower(records, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeChainStatus.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Current synced state (last writer wins per field), as of the last pull.
+ */
+    records(): Array<SyncRecord> {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_records(
+                uniffiTypeSyncDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeSyncRecord.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Joins the user's chain with the 24-word phrase (this device is added by the recovery device).
+ */
+    async restore(server: SyncServer, words: string, asyncOpts_?: { signal: AbortSignal }): Promise<ChainStatus> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_restore(
+                    uniffiTypeSyncDeviceObjectFactory.clonePointer(this),FfiConverterTypeSyncServer.lower(server, nativeModule().rustbuffer_alloc),FfiConverterString.lower(words, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeChainStatus.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Removes a device (fingerprint, 64 hex chars), rotates the epoch key and re-writes the
+ * current state under it: the removed device reads nothing new.
+ */
+    async revoke(server: SyncServer, fingerprint: string, asyncOpts_?: { signal: AbortSignal }): Promise<ChainStatus> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_revoke(
+                    uniffiTypeSyncDeviceObjectFactory.clonePointer(this),FfiConverterTypeSyncServer.lower(server, nativeModule().rustbuffer_alloc),FfiConverterString.lower(fingerprint, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_mail_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // FFI symbol returns the future handle (u64), and the user-level
+            // RustBuffer comes back via the shared `rust_future_complete_*`
+            // export. The bytes the runtime hands back must be deserialized
+            // here using the per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeChainStatus.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeCoreError.lift.bind(FfiConverterTypeCoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Membership, chain code, length and last verified sync time, from local state.
+ */
+    status(): ChainStatus {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_mail_ffi_fn_method_syncdevice_status(
+                uniffiTypeSyncDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeChainStatus.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeSyncDeviceObjectFactory.pointer(this);
+            uniffiTypeSyncDeviceObjectFactory.freePointer(pointer);
+            uniffiTypeSyncDeviceObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is SyncDevice {
+        return uniffiTypeSyncDeviceObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeSyncDeviceObjectFactory: UniffiObjectFactory<SyncDeviceLike> = (() => {
+    
+    return {
+    create(pointer: UniffiHandle): SyncDeviceLike {
+        const instance = Object.create(SyncDevice.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "SyncDevice";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        return uniffiCaller.rustCall(
+            /*caller:*/ (status) =>
+                nativeModule().ubrn_uniffi_internal_fn_method_syncdevice_ffi__bless_pointer(p, status),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        ptr_.markDestroyed();
+    },
+
+    pointer(obj_: SyncDeviceLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: SyncDeviceLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().ubrn_uniffi_mail_ffi_fn_clone_syncdevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().ubrn_uniffi_mail_ffi_fn_free_syncdevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is SyncDeviceLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "SyncDevice";
+    },
+}})();
+const FfiConverterTypeSyncDevice = new FfiConverterObject(uniffiTypeSyncDeviceObjectFactory);
+
+// FfiConverter for Pop3Options | undefined
+const FfiConverterOptionalTypePop3Options = new FfiConverterOptional(FfiConverterTypePop3Options);
+
 // FfiConverter for string | undefined
 const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
 
@@ -3727,6 +5355,9 @@ const FfiConverterSequenceTypeAttachment = new FfiConverterArray(FfiConverterTyp
 
 // FfiConverter for Unsubscribe | undefined
 const FfiConverterOptionalTypeUnsubscribe = new FfiConverterOptional(FfiConverterTypeUnsubscribe);
+
+// FfiConverter for ServerEndpoint | undefined
+const FfiConverterOptionalTypeServerEndpoint = new FfiConverterOptional(FfiConverterTypeServerEndpoint);
 
 // FfiConverter for number | undefined
 const FfiConverterOptionalFloat64 = new FfiConverterOptional(FfiConverterFloat64);
@@ -3755,6 +5386,18 @@ const FfiConverterSequenceTypeKeyword = new FfiConverterArray(FfiConverterTypeKe
 // FfiConverter for Array<EmailSummary>
 const FfiConverterSequenceTypeEmailSummary = new FfiConverterArray(FfiConverterTypeEmailSummary);
 
+// FfiConverter for Array<SyncDeviceInfo>
+const FfiConverterSequenceTypeSyncDeviceInfo = new FfiConverterArray(FfiConverterTypeSyncDeviceInfo);
+
+// FfiConverter for Array<SyncRecord>
+const FfiConverterSequenceTypeSyncRecord = new FfiConverterArray(FfiConverterTypeSyncRecord);
+
+// FfiConverter for Array<VaultPasskey>
+const FfiConverterSequenceTypeVaultPasskey = new FfiConverterArray(FfiConverterTypeVaultPasskey);
+
+// FfiConverter for ArrayBuffer | undefined
+const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterArrayBuffer);
+
 
 /**
  * This should be called before anything else.
@@ -3774,13 +5417,52 @@ function uniffiEnsureInitialized() {
     if (bindingsContractVersion !== scaffoldingContractVersion) {
         throw new UniffiInternalError.ContractVersionMismatch(scaffoldingContractVersion, bindingsContractVersion);
     }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_add_prf_slot() !== 58032) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_add_prf_slot");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_add_recovery_slot() !== 33528) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_add_recovery_slot");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_create() !== 19480) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_create");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_decrypt_database() !== 65077) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_decrypt_database");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_has_recovery() !== 50595) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_has_recovery");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_open_secret() !== 9186) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_open_secret");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_prf_slots() !== 50440) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_prf_slots");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_random_key() !== 60626) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_random_key");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_remove_prf_slot() !== 22906) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_remove_prf_slot");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_replace_method() !== 54825) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_replace_method");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_seal_secret() !== 47642) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_seal_secret");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_func_vault_unlock() !== 10379) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_func_vault_unlock");
+    }
     if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_eventlistener_on_event() !== 64818) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_eventlistener_on_event");
     }
     if (nativeModule().ubrn_uniffi_mail_ffi_checksum_constructor_mailcore_open() !== 57857) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_constructor_mailcore_open");
     }
-    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_mailcore_add_account() !== 59215) {
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_constructor_mailcore_open_encrypted() !== 22094) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_constructor_mailcore_open_encrypted");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_mailcore_add_account() !== 8725) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_mailcore_add_account");
     }
     if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_mailcore_body() !== 20776) {
@@ -3864,6 +5546,39 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_mailcore_update_password() !== 26042) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_mailcore_update_password");
     }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_constructor_syncdevice_open() !== 58171) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_constructor_syncdevice_open");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_add_device_from_qr() !== 58703) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_add_device_from_qr");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_create_chain() !== 43015) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_create_chain");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_devices() !== 26087) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_devices");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_offer_qr() !== 48889) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_offer_qr");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_pull() !== 35836) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_pull");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_push() !== 2371) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_push");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_records() !== 46658) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_records");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_restore() !== 7664) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_restore");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_revoke() !== 62417) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_revoke");
+    }
+    if (nativeModule().ubrn_uniffi_mail_ffi_checksum_method_syncdevice_status() !== 33615) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_mail_ffi_checksum_method_syncdevice_status");
+    }
 
     uniffiCallbackInterfaceEventListener.register();
     }
@@ -3876,6 +5591,7 @@ export default Object.freeze({
     FfiConverterTypeAddress,
     FfiConverterTypeAttachment,
     FfiConverterTypeCategory,
+    FfiConverterTypeChainStatus,
     FfiConverterTypeCoreError,
     FfiConverterTypeCoreEvent,
     FfiConverterTypeDestination,
@@ -3887,14 +5603,20 @@ export default Object.freeze({
     FfiConverterTypeMailbox,
     FfiConverterTypeMailboxRole,
     FfiConverterTypeNewMessage,
+    FfiConverterTypeOpenedVault,
     FfiConverterTypeOutgoingAttachment,
+    FfiConverterTypePop3Options,
     FfiConverterTypeRelocation,
     FfiConverterTypeRenderedBody,
     FfiConverterTypeSearchHit,
     FfiConverterTypeSecurity,
     FfiConverterTypeServerConfig,
     FfiConverterTypeServerEndpoint,
+    FfiConverterTypeSyncDevice,
+    FfiConverterTypeSyncDeviceInfo,
     FfiConverterTypeSyncErrorKind,
+    FfiConverterTypeSyncRecord,
+    FfiConverterTypeSyncServer,
     FfiConverterTypeSyncStatus,
     FfiConverterTypeThreadFilter,
     FfiConverterTypeThreadPage,
@@ -3902,5 +5624,8 @@ export default Object.freeze({
     FfiConverterTypeThreadSummary,
     FfiConverterTypeUnsubscribe,
     FfiConverterTypeUnsubscribeOutcome,
+    FfiConverterTypeVaultPasskey,
+    FfiConverterTypeVaultRecovery,
+    FfiConverterTypeVaultUnlock,
   }
 });

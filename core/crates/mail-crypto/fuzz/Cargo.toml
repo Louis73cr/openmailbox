@@ -1,0 +1,40 @@
+# Fuzzing of the sync chain parsers (docs/vault/README.md, "Fuzzing du parseur de blocs").
+# Own workspace, so normal builds don't need nightly: `cargo +nightly fuzz run block` from here.
+[package]
+name = "mail-crypto-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.mail-crypto]
+path = ".."
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "block"
+path = "fuzz_targets/block.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frames"
+path = "fuzz_targets/frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qr"
+path = "fuzz_targets/qr.rs"
+test = false
+doc = false
+bench = false

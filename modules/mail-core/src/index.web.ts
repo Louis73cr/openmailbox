@@ -7,15 +7,18 @@ export * from './generated/mail_ffi';
 
 const noNulls = (_key: string, value: unknown) => (value === null ? undefined : value);
 
+/** Sub-path the app is served under ("" at the root), set by mail-web in the page (Home Assistant ingress). */
+const base: string = (window as { __OMW_BASE__?: string }).__OMW_BASE__ ?? '';
+
 async function call<T>(method: string, ...args: unknown[]): Promise<T> {
-  const response = await fetch(`/api/rpc/${method}`, {
+  const response = await fetch(`${base}/api/rpc/${method}`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(args.map((arg) => (arg === undefined ? null : arg))),
   });
   // No session and no sign-in proxy in front: the server's own sign-in page.
-  if (response.status === 401) window.location.assign('/login');
+  if (response.status === 401) window.location.assign(`${base}/login`);
   const text = await response.text();
   if (response.status === 422) throw Object.assign(new Error(text), JSON.parse(text, noNulls));
   if (!response.ok) throw Object.assign(new Error(text || response.statusText), { tag: 'Network', inner: { message: text } });
@@ -24,9 +27,14 @@ async function call<T>(method: string, ...args: unknown[]): Promise<T> {
 
 /** Files picked in the browser (blob:) or forwarded from another mail (/api/) live client-side: upload them first. */
 async function uploaded(path: string, filename: string): Promise<string> {
-  if (!/^(blob:|data:|\/api\/)/.test(path)) return path;
+  if (!/^(blob:|data:)/.test(path) && !path.startsWith(`${base}/api/`)) return path;
   const body = await (await fetch(path, { credentials: 'same-origin' })).blob();
-  const response = await fetch(`/api/upload?name=${encodeURIComponent(filename)}`, { method: 'POST', body });
+  // octet-stream: the server refuses the types a cross-site form could send (text/plain…).
+  const response = await fetch(`${base}/api/upload?name=${encodeURIComponent(filename)}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body,
+  });
   if (!response.ok) throw Object.assign(new Error(await response.text()), { tag: 'Network', inner: { message: 'upload' } });
   return (await response.json()).path;
 }
@@ -37,12 +45,12 @@ export class MailCore implements MailCoreLike {
   }
 
   subscribe(listener: EventListener): void {
-    const source = new EventSource('/api/events', { withCredentials: true });
+    const source = new EventSource(`${base}/api/events`, { withCredentials: true });
     source.onmessage = (message) => listener.onEvent(JSON.parse(message.data, noNulls));
   }
 
   discover = (email: string) => call<any>('discover', email);
-  addAccount = (config: any, secret: string) => call<any>('addAccount', config, secret);
+  addAccount = (config: any, secret: string, pop3: any) => call<any>('addAccount', config, secret, pop3);
   unlockAccount = (accountId: string, secret: string) => void call('unlockAccount', accountId, secret);
   updatePassword = (accountId: string, secret: string) => call<void>('updatePassword', accountId, secret);
   listAccounts = () => call<any>('listAccounts');
@@ -58,7 +66,7 @@ export class MailCore implements MailCoreLike {
   unsubscribe = (emailId: string) => call<any>('unsubscribe', emailId);
   /** Returns a URL the browser can open or download; `directory` has no meaning here. */
   saveAttachment = async (emailId: string, index: number, _directory: string) =>
-    `/api/attachment/${encodeURIComponent(emailId)}/${index}`;
+    `${base}/api/attachment/${encodeURIComponent(emailId)}/${index}`;
   suggestAddresses = (query: string, limit: number) => call<any>('suggestAddresses', query, limit);
   search = (query: string, limit: number, mailboxIds: string[]) => call<any>('search', query, limit, mailboxIds);
   setSenderCategory = (sender: string, category: any) => call<void>('setSenderCategory', sender, category);
