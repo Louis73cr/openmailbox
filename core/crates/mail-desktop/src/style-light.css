@@ -1,0 +1,5 @@
+/* Light only (the web's light palette); dark keeps libadwaita's own. */
+@define-color sidebar_bg_color #f2f2f7;
+@define-color window_bg_color #ffffff;
+@define-color view_bg_color #ffffff;
+@define-color headerbar_bg_color #ffffff;

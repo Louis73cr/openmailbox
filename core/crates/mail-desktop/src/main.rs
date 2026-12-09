@@ -327,9 +327,31 @@ fn linked(buttons: &[gtk::Button]) -> gtk::Box {
     group
 }
 
+/// Hex of the web's `ACCOUNT_COLORS` (src/theme.ts).
+const ACCOUNT_COLORS: [&str; 8] = ["#109be6", "#34c759", "#ff9500", "#af52de", "#ff2d55", "#5ac8fa", "#ffcc00", "#8e8e93"];
+
+fn load_style() {
+    thread_local!(static PROVIDER: gtk::CssProvider = gtk::CssProvider::new());
+    let provider = PROVIDER.with(Clone::clone);
+    let mut css = String::new();
+    if !adw::StyleManager::default().is_dark() {
+        css.push_str(include_str!("style-light.css"));
+    }
+    css.push_str(include_str!("style.css"));
+    for (index, color) in ACCOUNT_COLORS.iter().enumerate() {
+        css.push_str(&format!(".omb-account-{index} {{ background: {color}; }}\n"));
+    }
+    provider.load_from_string(&css);
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+}
+
 fn build(app: &adw::Application, window: adw::ApplicationWindow) {
+    load_style();
+    adw::StyleManager::default().connect_dark_notify(|_| load_style());
     // Sidebar: favorites, then each account's folders.
-    let sidebar = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
+    let sidebar = gtk::ListBox::builder().css_classes(["omb-sidebar"]).build();
     let sidebar_header = adw::HeaderBar::builder().show_end_title_buttons(false).title_widget(&gtk::Label::new(None)).build();
     let menu = gio::Menu::new();
     menu.append(Some("Préférences"), Some("win.preferences"));
@@ -372,7 +394,7 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
     ]));
 
     // Message list.
-    let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).selection_mode(gtk::SelectionMode::Multiple).activate_on_single_click(false).build();
+    let list = gtk::ListBox::builder().css_classes(["omb-list"]).selection_mode(gtk::SelectionMode::Multiple).activate_on_single_click(false).build();
     let search_scope = gtk::Box::builder().css_classes(["linked"]).halign(gtk::Align::Center).margin_top(6).margin_bottom(6).visible(false).build();
     let everywhere = gtk::ToggleButton::builder().label("Toutes les boîtes").active(true).build();
     let here = gtk::ToggleButton::builder().label("Boîte actuelle").group(&everywhere).build();
@@ -382,7 +404,7 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
     });
     search_scope.append(&everywhere);
     search_scope.append(&here);
-    let categories = gtk::Box::builder().css_classes(["linked"]).halign(gtk::Align::Center).margin_top(6).margin_bottom(6).build();
+    let categories = gtk::Box::builder().css_classes(["omb-tabs"]).build();
     let mut first: Option<gtk::ToggleButton> = None;
     for (label, category) in [
         ("Principal", Some(Category::Primary)),
@@ -896,26 +918,37 @@ pub async fn refresh_sidebar() {
     }
     let mut places = vec![];
     let row = |icon: &str, label: &str, count: u32, depth: u32| {
-        let line = gtk::Box::builder().spacing(10).margin_start(4 + 14 * depth as i32).build();
-        line.append(&gtk::Image::from_icon_name(icon));
-        line.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+        let line = gtk::Box::builder().spacing(8).margin_start(14 * depth as i32).build();
+        line.append(&gtk::Image::builder().icon_name(icon).pixel_size(16).css_classes(["omb-icon"]).build());
+        let title = gtk::Label::builder().label(label).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
         if count > 0 {
-            line.append(&gtk::Label::builder().label(count.to_string()).css_classes(["dim-label", "caption"]).build());
+            title.add_css_class("heading");
+        }
+        line.append(&title);
+        if count > 0 {
+            line.append(&gtk::Label::builder().label(count.to_string()).css_classes(["omb-count"]).build());
         }
         gtk::ListBoxRow::builder().child(&line).build()
     };
-    let heading = |label: &str, tooltip: &str| {
-        let title = gtk::Label::builder()
-            .label(label)
-            .xalign(0.0)
-            .css_classes(["heading"])
-            .margin_top(12)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .tooltip_text(tooltip)
-            .build();
-        gtk::ListBoxRow::builder().child(&title).selectable(false).activatable(false).build()
+    let heading = |label: &str, tooltip: &str, color: Option<u32>| {
+        let line = gtk::Box::builder().spacing(6).build();
+        if let Some(color) = color {
+            let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["omb-dot"]).build();
+            dot.add_css_class(&format!("omb-account-{}", color as usize % ACCOUNT_COLORS.len()));
+            line.append(&dot);
+        }
+        line.append(
+            &gtk::Label::builder()
+                .label(label.to_uppercase())
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .tooltip_text(tooltip)
+                .build(),
+        );
+        gtk::ListBoxRow::builder().child(&line).css_classes(["omb-section"]).selectable(false).activatable(false).build()
     };
-    sidebar.append(&heading("Favoris", ""));
+    sidebar.append(&heading("Favoris", "", None));
     places.push(None);
     let unread: u32 = mailboxes.iter().filter(|m| matches!(m.role, Some(MailboxRole::Inbox))).map(|m| m.unread_count).sum();
     for (icon, label, count, place) in [
@@ -931,7 +964,7 @@ pub async fn refresh_sidebar() {
         places.push(Some(place));
     }
     for account in &accounts {
-        let header = heading(if account.display_name.is_empty() { &account.email } else { &account.display_name }, &account.email);
+        let header = heading(if account.display_name.is_empty() { &account.email } else { &account.display_name }, &account.email, Some(account.color));
         let id = account.id.clone();
         on_context_click(&header, move || {
             let menu = gio::Menu::new();
@@ -999,41 +1032,49 @@ fn select_place(place: Place) {
 }
 
 fn thread_content(item: &Item) -> gtk::Box {
-    let bold = |label: &gtk::Label| {
-        if item.unread {
-            label.add_css_class("heading");
-        }
-    };
     let top = gtk::Box::builder().spacing(6).build();
-    let sender = gtk::Label::builder().label(reader::sender(&item.latest)).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
-    bold(&sender);
-    top.append(&sender);
+    let sender_name = reader::sender(&item.latest);
+    top.append(&gtk::Label::builder().label(&sender_name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["omb-sender"]).build());
     if item.count > 1 {
-        top.append(&gtk::Label::builder().label(item.count.to_string()).css_classes(["dim-label", "caption"]).build());
+        top.append(&gtk::Label::builder().label(item.count.to_string()).css_classes(["omb-date"]).build());
     }
     if item.attachment {
-        top.append(&gtk::Image::from_icon_name("mail-attachment-symbolic"));
+        top.append(&gtk::Image::builder().icon_name("mail-attachment-symbolic").pixel_size(14).css_classes(["dim-label"]).build());
     }
     if item.flagged {
-        top.append(&gtk::Image::builder().icon_name("starred-symbolic").css_classes(["warning"]).build());
+        top.append(&gtk::Image::builder().icon_name("starred-symbolic").pixel_size(14).css_classes(["warning"]).build());
     }
-    top.append(&gtk::Label::builder().label(reader::date(item.latest.received_at, false)).css_classes(["dim-label", "caption"]).build());
+    top.append(&gtk::Label::builder().label(reader::date(item.latest.received_at, false)).css_classes(["omb-date"]).build());
     let subject = gtk::Label::builder()
         .label(item.latest.subject.as_deref().filter(|s| !s.is_empty()).unwrap_or("(sans objet)"))
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::End)
+        .css_classes(["omb-subject"])
         .build();
-    bold(&subject);
     let preview = gtk::Label::builder()
         .label(item.latest.preview.as_deref().unwrap_or("").replace('\n', " "))
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::End)
-        .css_classes(["dim-label", "caption"])
+        .css_classes(["omb-preview"])
         .build();
-    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
-    content.append(&top);
-    content.append(&subject);
-    content.append(&preview);
+    let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).hexpand(true).build();
+    text.append(&top);
+    text.append(&subject);
+    text.append(&preview);
+    // Like the web row: unread dot in the gutter, then the sender's avatar.
+    let dot = gtk::Box::builder().valign(gtk::Align::Center).halign(gtk::Align::Center).width_request(9).build();
+    if item.unread {
+        dot.add_css_class("omb-unread-dot");
+    }
+    let content = gtk::Box::builder().spacing(10).margin_top(10).margin_bottom(10).build();
+    let gutter = gtk::Box::builder().width_request(12).build();
+    gutter.append(&dot);
+    content.append(&gutter);
+    content.append(&adw::Avatar::builder().size(40).text(&sender_name).show_initials(true).valign(gtk::Align::Start).build());
+    content.append(&text);
+    if item.unread {
+        content.add_css_class("omb-unread");
+    }
     content
 }
 

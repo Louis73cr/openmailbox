@@ -1,0 +1,31 @@
+/* The web app's look (src/theme.ts): its blue, grouped sidebar, compact rows. */
+@define-color accent_bg_color #109be6;
+@define-color accent_color #0a84c8;
+@define-color accent_fg_color #ffffff;
+
+window { font-size: 13.5px; }
+
+.omb-sidebar { background: @sidebar_bg_color; padding: 0 8px 16px; }
+.omb-sidebar > row { min-height: 30px; padding: 0 10px 0 6px; margin: 0; border-radius: 6px; }
+.omb-sidebar > row:hover { background: alpha(@window_fg_color, 0.07); }
+.omb-sidebar > row:selected { background: alpha(@accent_bg_color, 0.15); color: @window_fg_color; }
+.omb-sidebar > row.omb-section, .omb-sidebar > row.omb-section:hover { background: none; min-height: 0; padding-top: 14px; padding-bottom: 4px; }
+.omb-section label { font-size: 11.5px; font-weight: 600; letter-spacing: 0.4px; color: alpha(@window_fg_color, 0.6); }
+.omb-icon { color: @accent_bg_color; }
+.omb-count { font-size: 12px; font-feature-settings: "tnum"; color: alpha(@window_fg_color, 0.55); }
+.omb-dot { min-width: 7px; min-height: 7px; border-radius: 4px; }
+
+.omb-list { background: @view_bg_color; padding: 0; }
+.omb-list > row { padding: 0 8px; margin: 0; border-radius: 0; border-bottom: 1px solid alpha(@window_fg_color, 0.07); }
+.omb-list > row:hover { background: alpha(@window_fg_color, 0.04); }
+.omb-list > row:selected { background: alpha(@accent_bg_color, 0.15); color: @window_fg_color; }
+.omb-sender { font-size: 14px; font-weight: 600; }
+.omb-unread .omb-sender { font-weight: 700; }
+.omb-subject { font-size: 13.5px; }
+.omb-unread .omb-subject { font-weight: 600; }
+.omb-preview, .omb-date { font-size: 12.5px; color: alpha(@window_fg_color, 0.62); }
+.omb-unread-dot { min-width: 9px; min-height: 9px; border-radius: 5px; background: @accent_bg_color; }
+
+.omb-tabs { padding: 6px 8px; border-bottom: 1px solid alpha(@window_fg_color, 0.07); }
+.omb-tabs button { border-radius: 999px; padding: 4px 12px; font-weight: 500; background: alpha(@window_fg_color, 0.07); margin-right: 6px; }
+.omb-tabs button:checked { background: @accent_bg_color; color: #ffffff; }
