@@ -1,6 +1,6 @@
 import { openCompose } from '@/utils/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useRouter, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +14,9 @@ import { UNIFIED_SCOPE } from '@/core/queryClient';
 import { accountName } from '@/features/accounts/accountName';
 import { mailboxBadge, mailboxIcon, mailboxName, visibleFolders } from '@/features/mailboxes/mailboxPresentation';
 import { SearchResults } from '@/features/search/SearchResults';
-import { useSyncLabel } from '@/features/sync/useSyncLabel';
+import { useIsSyncing, useSyncFailureMessage, useSyncLabel } from '@/features/sync/useSyncLabel';
+import { mailCore } from '@/core/mailCore';
+import { haptic } from '@/utils/haptics';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSyncStore } from '@/stores/syncStore';
 import { accountColor } from '@/theme';
@@ -67,6 +69,7 @@ function AccountSection({ account, name, mailboxes }: { account: Account; name: 
   const toggleCollapsed = useSettingsStore((state) => state.toggleCollapsed);
   const folders = useMemo(() => visibleFolders(mailboxes, collapsedIds), [mailboxes, collapsedIds]);
   const authRequired = useSyncStore((state) => state.authRequired[account.id] === true);
+  const failure = useSyncFailureMessage(account.id);
   const collapsed = collapsedIds.includes(account.id);
   const Chevron = collapsed ? ChevronRight : ChevronDown;
 
@@ -98,7 +101,7 @@ function AccountSection({ account, name, mailboxes }: { account: Account; name: 
       ) : null}
       {collapsed ? null : mailboxes.length === 0 ? (
         <Typography variant="caption" color={colors.textSecondary} style={styles.loadingFolders}>
-          {t('mailboxes.loadingFolders')}
+          {failure ?? t('mailboxes.loadingFolders')}
         </Typography>
       ) : (
         <FormSection>
@@ -124,7 +127,16 @@ export function MailboxesScreen() {
   const accounts = useAccounts();
   const mailboxes = useMailboxes();
   const accountNames = useSettingsStore((state) => state.accountNames);
-  const syncLabel = useSyncLabel(accounts.map((account) => account.id));
+  const accountIds = useMemo(() => accounts.map((account) => account.id), [accounts]);
+  const syncLabel = useSyncLabel(accountIds);
+  const syncing = useIsSyncing(accountIds);
+  const [pulled, setPulled] = useState(false);
+  useEffect(() => {
+    if (pulled && !syncing) {
+      const timer = setTimeout(() => setPulled(false), 700);
+      return () => clearTimeout(timer);
+    }
+  }, [pulled, syncing]);
   const [query, setQuery] = useState('');
   const [searchActive, setSearchActive] = useState(false);
   const inPane = useInPane();
@@ -152,6 +164,17 @@ export function MailboxesScreen() {
         style={{ backgroundColor: colors.groupedBackground }}
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
+        refreshControl={
+          <RefreshControl
+            refreshing={pulled}
+            tintColor={colors.textSecondary}
+            onRefresh={() => {
+              haptic();
+              setPulled(true);
+              mailCore().syncNow(undefined);
+            }}
+          />
+        }
       >
         <View style={styles.header}>
           {NATIVE_CHROME ? null : <Typography variant="h1">{t('mailboxes.title')}</Typography>}
