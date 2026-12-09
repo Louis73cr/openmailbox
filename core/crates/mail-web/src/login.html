@@ -58,6 +58,9 @@
 <script>
   // Set by the server: the sub-path the app is served under ("" at the root).
   const base = window.__OMW_BASE__ || '';
+  // Back to an AI assistant's authorization (mcp.rs) after signing in; nothing else.
+  const next = ((n) => (/^oauth\/authorize\?/.test(n ?? '') ? n : ''))(new URLSearchParams(location.search).get('next'));
+  if (next) document.getElementById('sso').href = 'api/oidc/login?next=' + encodeURIComponent(next);
   const sso = document.getElementById('sso');
   const form = document.getElementById('form');
   const error = document.getElementById('error');
@@ -97,7 +100,7 @@
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ username, credentialId: credential.id, prf }),
       });
-      if (response.ok) location.assign(base + '/');
+      if (response.ok) location.assign(base + '/' + next);
       else error.textContent = 'Cette passkey n’ouvre pas ce compte.';
     } catch {
       error.textContent = 'Connexion par passkey annulée ou impossible.';
@@ -112,7 +115,7 @@
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ username: data.get('username'), password: data.get('password') }),
     });
-    if (response.ok) location.assign(base + '/');
+    if (response.ok) location.assign(base + '/' + next);
     else error.textContent = 'Nom d’utilisateur ou mot de passe incorrect.';
   });
 </script>

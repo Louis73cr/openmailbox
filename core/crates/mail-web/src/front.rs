@@ -346,7 +346,11 @@ async fn login_page(
         && !view.passkey
         && error.is_none()
     {
-        return (StatusCode::SEE_OTHER, [(header::LOCATION, "api/oidc/login"), (header::CACHE_CONTROL, "no-store")]).into_response();
+        let location = match query.get("next").filter(|next| crate::mcp::is_next(next)) {
+            Some(next) => format!("api/oidc/login?next={}", url::form_urlencoded::byte_serialize(next.as_bytes()).collect::<String>()),
+            None => "api/oidc/login".to_owned(),
+        };
+        return (StatusCode::SEE_OTHER, [(header::LOCATION, location), (header::CACHE_CONTROL, "no-store".to_owned())]).into_response();
     }
     page(&front, &render_login(include_str!("login.html"), view.as_ref(), error), &headers)
 }

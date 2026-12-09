@@ -339,6 +339,8 @@ pub struct LoginOptions {
 const SESSION_COOKIE: &str = "__Host-omw_session";
 /// Name before `__Host-`, still read so open sessions survive the upgrade; cleared at logout.
 const OLD_SESSION_COOKIE: &str = "omw_session";
+/// An AI assistant's authorization to come back to after the OIDC sign-in.
+const NEXT_COOKIE: &str = "omw_next";
 /// The `state` of a browser OIDC sign-in, binding the callback to the browser that started it.
 const OIDC_COOKIE: &str = "__Host-omw_oidc";
 
@@ -616,7 +618,9 @@ async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Response {
 }
 
 /// Browser OIDC sign-in, step 1: off to the provider (code + PKCE, state in a cookie).
-async fn oidc_login(State(app): State<Shared>, Extension(ClientIp(ip)): Extension<ClientIp>) -> Response {
+async fn oidc_login(State(app): State<Shared>, Extension(ClientIp(ip)): Extension<ClientIp>, Query(query): Query<HashMap<String, String>>) -> Response {
+    // Where to go after signing in: an AI assistant's authorization page only (mcp.rs).
+    let next = query.get("next").filter(|next| mcp::is_next(next)).map(|next| url::form_urlencoded::byte_serialize(next.as_bytes()).collect::<String>());
     let Some(redirect) = app.redirect_uri() else { return fail(StatusCode::NOT_FOUND, "no OIDC sign-in") };
     let started = tokio::task::spawn_blocking(move || app.oidc.as_ref().unwrap().start(&redirect, ip)).await;
     match started {
@@ -626,6 +630,7 @@ async fn oidc_login(State(app): State<Shared>, Extension(ClientIp(ip)): Extensio
                 (header::LOCATION, url),
                 // Lax: the provider's redirect back is a cross-site top-level navigation.
                 (header::SET_COOKIE, format!("{OIDC_COOKIE}={state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax")),
+                (header::SET_COOKIE, format!("{NEXT_COOKIE}={}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax", next.clone().unwrap_or_default(), if next.is_some() { 600 } else { 0 })),
                 (header::CACHE_CONTROL, "no-store".into()),
             ],
         )
@@ -675,15 +680,20 @@ async fn oidc_callback(State(app): State<Shared>, headers: HeaderMap, Query(quer
         Err(_) => return fail(StatusCode::INTERNAL_SERVER_ERROR, "sign-in failed"),
     };
     let token = app.sessions.login_oidc(&user);
+    let next = cookie(&headers, NEXT_COOKIE)
+        .map(|next| url::form_urlencoded::parse(format!("n={next}").as_bytes()).map(|(_, v)| v.into_owned()).next().unwrap_or_default())
+        .filter(|next| mcp::is_next(next))
+        .unwrap_or_default();
     (
         AppendHeaders([
             (header::SET_COOKIE, session_cookie(&token, auth::OIDC_SESSION_SECONDS)),
             (header::SET_COOKIE, format!("{OIDC_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax")),
+            (header::SET_COOKIE, format!("{NEXT_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax")),
             (header::CONTENT_TYPE, "text/html; charset=utf-8".into()),
             (header::CACHE_CONTROL, "no-store".into()),
         ]),
         // `../../` from `<base>/api/oidc/callback` is the app, whatever the base path.
-        "<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=../../\"><title>Open Mailbox</title>",
+        format!("<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=../../{}\"><title>Open Mailbox</title>", next.replace('&', "&amp;").replace('"', "&quot;")),
     )
         .into_response()
 }
@@ -778,13 +788,16 @@ async fn dispatch(user: &UserCore, method: &str, args: Vec<Value>) -> Result<Res
             reply(result)
         }
         "listMailboxes" => reply(core.list_mailboxes(arg(a)?).await),
-        // The AI connector (mcp.rs): its state, a new token (shown once), or none.
-        "mcpEnabled" => Json(mcp::enabled(&user.dir)).into_response(),
-        "mcpCreateToken" => match mcp::create_token(&user.dir, &user.name) {
-            Ok(token) => Json(token).into_response(),
-            Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
-        },
-        "mcpRevoke" => match mcp::revoke(&user.dir) {
+        // Connected AI assistants (mcp.rs): their grants, a new token (shown once), revoking one.
+        "mcpGrants" => Json(mcp::grants(&user.dir)).into_response(),
+        "mcpCreateToken" => {
+            let (name, scopes): (String, Vec<String>) = (arg(a)?, arg(a)?);
+            match mcp::create_grant(&user.dir, &user.name, &name, &scopes) {
+                Ok(token) => Json(token).into_response(),
+                Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+            }
+        }
+        "mcpRevoke" => match mcp::revoke(&user.dir, &arg::<String>(a)?) {
             Ok(()) => Json(Value::Null).into_response(),
             Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
         },
@@ -1437,6 +1450,13 @@ pub fn router(options: Options) -> Result<Router, String> {
         .route("/api/logout", post(logout))
         .route("/.well-known/openmailbox", get(well_known))
         .route("/desktop-login", get(desktop_login))
+        // AI assistants' OAuth sign-in (mcp.rs).
+        .route("/.well-known/oauth-protected-resource", get(mcp::resource_metadata))
+        .route("/.well-known/oauth-protected-resource/api/mcp", get(mcp::resource_metadata))
+        .route("/.well-known/oauth-authorization-server", get(mcp::server_metadata))
+        .route("/api/oauth/register", post(mcp::register))
+        .route("/api/oauth/token", post(mcp::token))
+        .route("/oauth/authorize", get(mcp::authorize).post(mcp::decide))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024));
     let api = Router::new()
         .route("/api/rpc/{method}", post(rpc))
