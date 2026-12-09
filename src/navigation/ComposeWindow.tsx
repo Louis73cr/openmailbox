@@ -8,8 +8,9 @@ import ComposeScreen from '../../app/compose';
 /** Desktop web: the message being written, floating over the mailbox like a webmail's compose window. */
 export const useComposeWindow = create<{ params: Record<string, string> | null; opened: number }>(() => ({ params: null, opened: 0 }));
 
+// Empty values dropped, as the compose route's query string did: `accountId: ''` must mean "none".
 export const openComposeWindow = (params: Record<string, string>) =>
-  useComposeWindow.setState((state) => ({ params, opened: state.opened + 1 }));
+  useComposeWindow.setState((state) => ({ params: Object.fromEntries(Object.entries(params).filter(([, value]) => value)), opened: state.opened + 1 }));
 
 const closeComposeWindow = () => useComposeWindow.setState({ params: null });
 

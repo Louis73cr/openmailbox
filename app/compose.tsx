@@ -30,6 +30,7 @@ import { NATIVE_CHROME } from '@/ui/nativeChrome';
 import { formatAddressList, parseAddressList, type MailAddress } from '@/utils/addresses';
 import { formatFullDate } from '@/utils/dates';
 import { goBack } from '@/utils/navigation';
+import { asAttachments, droppedFiles } from '@/features/composer/webFiles';
 
 const snapshot = (...fields: string[]) => fields.map((field) => field.trim()).join('\u0000');
 const fieldName = (label: string) => label.replace(/\s*:$/, '');
@@ -255,6 +256,44 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
     setAttachments((current) => [...current, ...picked]);
   };
 
+  // Desktop web: Ctrl+V of images or files, and files or folders dropped on the window, become attachments.
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const add = (files: File[]) => {
+      if (files.length === 0) return;
+      const added = asAttachments(files);
+      if (!canAdd(attachmentsRef.current, added)) Alert.alert(t('compose.attachmentsTooLarge'));
+      else setAttachments((current) => [...current, ...added]);
+    };
+    const paste = (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (files.length === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      add(files);
+    };
+    const hasFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files');
+    const over = (event: DragEvent) => {
+      if (hasFiles(event)) event.preventDefault();
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event) || !event.dataTransfer) return;
+      event.preventDefault();
+      event.stopPropagation();
+      droppedFiles(event.dataTransfer).then(add, () => undefined);
+    };
+    document.addEventListener('paste', paste, true);
+    document.addEventListener('dragover', over, true);
+    document.addEventListener('drop', drop, true);
+    return () => {
+      document.removeEventListener('paste', paste, true);
+      document.removeEventListener('dragover', over, true);
+      document.removeEventListener('drop', drop, true);
+    };
+  }, [t]);
+
   const close = () => {
     if (!dirty) {
       leave();
@@ -336,7 +375,7 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
               <X size={20} color={colors.text} />
             </IconButton>
             <View style={styles.headerActions}>
-              <IconButton round glass size={40} accessibilityLabel={t('compose.attach')} onPress={() => setAttachMenuVisible(true)}>
+              <IconButton round glass size={40} accessibilityLabel={t('compose.attach')} onPress={() => (Platform.OS === 'web' ? void attach('files') : setAttachMenuVisible(true))}>
                 <Paperclip size={20} color={colors.text} />
               </IconButton>
               <IconButton
