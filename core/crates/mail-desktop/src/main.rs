@@ -3,8 +3,10 @@
 
 mod api;
 mod compose;
+mod devices;
 mod dialogs;
 mod reader;
+mod vault;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
@@ -34,6 +36,10 @@ pub fn client() -> Arc<Client> {
 pub async fn rpc<T: DeserializeOwned + Send + 'static>(method: &'static str, args: Value) -> Result<T, String> {
     let client = client();
     let result = gio::spawn_blocking(move || client.call(method, args)).await.unwrap_or_else(|_| Err("erreur interne".into()));
+    // Device sync's own changes go through `Client::call`, not here: no loop.
+    if result.is_ok() && matches!(method, "addAccount" | "removeAccount" | "renameAccount" | "updatePassword") {
+        devices::request_sync();
+    }
     if result.as_ref().err().is_some_and(|error| error == api::SIGNED_OUT) {
         signed_out();
     }
@@ -49,18 +55,20 @@ fn act(method: &'static str, args: Value) {
     });
 }
 
+/// Favorites (every inbox: all, unread, flagged) or one folder.
 #[derive(Clone)]
 enum Place {
     Unified,
+    Unread,
+    Flagged,
     Mailbox(Mailbox),
 }
 
 impl Place {
     fn same(&self, other: &Place) -> bool {
         match (self, other) {
-            (Place::Unified, Place::Unified) => true,
             (Place::Mailbox(a), Place::Mailbox(b)) => a.id == b.id,
-            _ => false,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
 
@@ -69,9 +77,17 @@ impl Place {
         match self {
             Place::Unified => true,
             Place::Mailbox(mailbox) => matches!(mailbox.role, Some(MailboxRole::Inbox)),
+            Place::Unread | Place::Flagged => false,
         }
     }
+
+    fn filter(&self) -> ThreadFilter {
+        ThreadFilter { unread: matches!(self, Place::Unread), flagged: matches!(self, Place::Flagged), ..ThreadFilter::default() }
+    }
 }
+
+/// What the message list drags onto a folder (the selection moves).
+const DRAG_MARKER: &str = "openmailbox/selection";
 
 /// A row of the message list: a thread, or one message when searching.
 #[derive(Clone)]
@@ -101,9 +117,11 @@ impl From<ThreadSummary> for Item {
     }
 }
 
+type Messages = Vec<(EmailSummary, Option<RenderedBody>)>;
+
 struct Open {
     item: Item,
-    messages: Vec<(EmailSummary, Option<RenderedBody>)>,
+    messages: Messages,
 }
 
 pub struct Ui {
@@ -116,11 +134,17 @@ pub struct Ui {
     list_title: adw::WindowTitle,
     categories: gtk::Box,
     spinner: gtk::Spinner,
-    search_bar: gtk::SearchBar,
     search: gtk::SearchEntry,
+    search_scope: gtk::Box,
+    search_all: Cell<bool>,
     reader: webkit::WebView,
     reader_stack: gtk::Stack,
+    empty_page: adw::StatusPage,
     flag_button: gtk::Button,
+    move_button: gtk::MenuButton,
+    /// Rows being rebuilt: selection changes are not the user's.
+    rebuilding: Cell<bool>,
+    mailboxes: RefCell<Vec<Mailbox>>,
     place: RefCell<Place>,
     category: Cell<Option<Category>>,
     items: RefCell<Vec<Item>>,
@@ -216,25 +240,99 @@ fn main() -> glib::ExitCode {
                         return;
                     }
                 },
-                None => gio::spawn_blocking(Client::local).await.expect("local mail core"),
+                None => {
+                    // Encryption is opt-in (Préférences → Sécurité).
+                    let mut keys = None;
+                    if vault::exists(&api::data_dir()) {
+                        let Some(vault) = dialogs::unlock_vault(window.upcast_ref()).await else {
+                            app.quit();
+                            return;
+                        };
+                        let dir = api::data_dir();
+                        let vault = if vault::disable_requested(&dir) {
+                            match gio::spawn_blocking(move || (vault::disable(&dir, &vault), vault)).await {
+                                Ok((Ok(()), _)) => None,
+                                Ok((Err(error), vault)) => {
+                                    dialogs::alert(window.upcast_ref(), "Le chiffrement reste activé", &format!("Vos mails n'ont pas pu être déchiffrés : {error}")).await;
+                                    Some(vault)
+                                }
+                                Err(_) => {
+                                    app.quit();
+                                    return;
+                                }
+                            }
+                        } else {
+                            Some(vault)
+                        };
+                        if let Some(vault) = vault {
+                            keys = Some(vault::keys(&vault));
+                            let _ = vault::OPEN.set(std::sync::Mutex::new(vault));
+                        }
+                    }
+                    let busy = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).build();
+                    window.set_content(Some(&adw::StatusPage::builder().title("Ouverture de vos mails…").child(&busy).build()));
+                    let opened = gio::spawn_blocking(move || Client::local(keys.as_ref().map(|(database, secrets)| (&**database, &**secrets))));
+                    match opened.await.unwrap_or_else(|_| Err("erreur interne".into())) {
+                        Ok(client) => client,
+                        Err(error) => {
+                            dialogs::alert(window.upcast_ref(), "Impossible d'ouvrir vos mails", &error).await;
+                            app.quit();
+                            return;
+                        }
+                    }
+                }
             };
             let _ = CLIENT.set(Arc::new(client));
             build(&app, window);
             start();
         });
     });
+    app.connect_startup(shortcuts);
     app.run()
+}
+
+/// Mail-app shortcuts; the single-key ones (like the web desktop) are in `build`.
+fn shortcuts(app: &adw::Application) {
+    let quit = gio::SimpleAction::new("quit", None);
+    quit.connect_activate(glib::clone!(#[weak] app, move |_, _| app.quit()));
+    app.add_action(&quit);
+    for (action, keys) in [
+        ("app.quit", &["<Control>q"][..]),
+        ("win.compose", &["<Control>n"]),
+        ("win.reply", &["<Control>r"]),
+        ("win.reply-all", &["<Control><Shift>r"]),
+        ("win.forward", &["<Control><Shift>f"]),
+        ("win.archive", &["<Control><Alt>a"]),
+        ("win.junk", &["<Control><Shift>j"]),
+        ("win.unread", &["<Control><Shift>u"]),
+        ("win.flag", &["<Control><Shift>l"]),
+        ("win.open-window", &["<Control>o"]),
+        ("win.search", &["<Control>f"]),
+        ("win.sync", &["<Control><Shift>n"]),
+        ("win.preferences", &["<Control>comma"]),
+    ] {
+        app.set_accels_for_action(action, keys);
+    }
 }
 
 fn icon_button(icon: &str, tooltip: &str, action: &str) -> gtk::Button {
     gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).action_name(action).build()
 }
 
+fn linked(buttons: &[gtk::Button]) -> gtk::Box {
+    let group = gtk::Box::builder().css_classes(["linked"]).build();
+    for button in buttons {
+        group.append(button);
+    }
+    group
+}
+
 fn build(app: &adw::Application, window: adw::ApplicationWindow) {
-    // Sidebar.
+    // Sidebar: favorites, then each account's folders.
     let sidebar = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
-    let sidebar_header = adw::HeaderBar::builder().show_end_title_buttons(false).build();
+    let sidebar_header = adw::HeaderBar::builder().show_end_title_buttons(false).title_widget(&gtk::Label::new(None)).build();
     let menu = gio::Menu::new();
+    menu.append(Some("Préférences"), Some("win.preferences"));
     menu.append(Some("Ajouter un compte…"), Some("win.add-account"));
     menu.append(Some("Où sont mes mails…"), Some("win.mode"));
     if client().is_remote() {
@@ -242,22 +340,48 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
     }
     sidebar_header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).tooltip_text("Menu").build());
     sidebar_header.pack_start(&icon_button("list-add-symbolic", "Ajouter un compte", "win.add-account"));
+    sidebar_header.pack_start(&icon_button("view-refresh-symbolic", "Relever le courrier (Ctrl+Maj+N)", "win.sync"));
     let sidebar_view = adw::ToolbarView::new();
     sidebar_view.add_top_bar(&sidebar_header);
     sidebar_view.set_content(Some(&gtk::ScrolledWindow::builder().child(&sidebar).hscrollbar_policy(gtk::PolicyType::Never).build()));
 
-    // Message list.
-    let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
+    // One toolbar over the list and the reader, like a desktop mail app.
     let list_title = adw::WindowTitle::new("Boîte de réception", "");
     let spinner = gtk::Spinner::new();
-    let list_header = adw::HeaderBar::builder().title_widget(&list_title).show_start_title_buttons(false).show_end_title_buttons(false).build();
-    list_header.pack_start(&spinner);
-    list_header.pack_end(&icon_button("mail-message-new-symbolic", "Nouveau message (c)", "win.compose"));
-    list_header.pack_end(&icon_button("view-refresh-symbolic", "Synchroniser", "win.sync"));
-    list_header.pack_end(&icon_button("system-search-symbolic", "Rechercher (/)", "win.search"));
-    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher dans tous les mails").hexpand(true).build();
-    let search_bar = gtk::SearchBar::builder().child(&search).build();
-    search_bar.connect_entry(&search);
+    let header = adw::HeaderBar::builder().title_widget(&gtk::Label::new(None)).build();
+    header.pack_start(&list_title);
+    header.pack_start(&spinner);
+    header.pack_start(&icon_button("mail-message-new-symbolic", "Nouveau message (Ctrl+N)", "win.compose"));
+    let search = gtk::SearchEntry::builder().placeholder_text("Rechercher").width_chars(18).build();
+    let flag_button = icon_button("non-starred-symbolic", "Suivre (Ctrl+Maj+L)", "win.flag");
+    let move_button = gtk::MenuButton::builder().icon_name("folder-symbolic").tooltip_text("Déplacer vers").build();
+    move_button.set_create_popup_func(|button| button.set_menu_model(Some(&move_menu())));
+    header.pack_end(&search);
+    header.pack_end(&flag_button);
+    header.pack_end(&icon_button("mail-unread-symbolic", "Marquer comme lu / non lu (Ctrl+Maj+U)", "win.unread"));
+    header.pack_end(&move_button);
+    header.pack_end(&linked(&[
+        icon_button("package-x-generic-symbolic", "Archiver (e)", "win.archive"),
+        icon_button("user-trash-symbolic", "Supprimer (Suppr)", "win.delete"),
+        icon_button("dialog-warning-symbolic", "Indésirable (Ctrl+Maj+J)", "win.junk"),
+    ]));
+    header.pack_end(&linked(&[
+        icon_button("mail-reply-sender-symbolic", "Répondre (Ctrl+R)", "win.reply"),
+        icon_button("mail-reply-all-symbolic", "Répondre à tous (Ctrl+Maj+R)", "win.reply-all"),
+        icon_button("mail-forward-symbolic", "Transférer (Ctrl+Maj+F)", "win.forward"),
+    ]));
+
+    // Message list.
+    let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).selection_mode(gtk::SelectionMode::Multiple).activate_on_single_click(false).build();
+    let search_scope = gtk::Box::builder().css_classes(["linked"]).halign(gtk::Align::Center).margin_top(6).margin_bottom(6).visible(false).build();
+    let everywhere = gtk::ToggleButton::builder().label("Toutes les boîtes").active(true).build();
+    let here = gtk::ToggleButton::builder().label("Boîte actuelle").group(&everywhere).build();
+    everywhere.connect_toggled(|button| {
+        ui().search_all.set(button.is_active());
+        search_changed();
+    });
+    search_scope.append(&everywhere);
+    search_scope.append(&here);
     let categories = gtk::Box::builder().css_classes(["linked"]).halign(gtk::Align::Center).margin_top(6).margin_bottom(6).build();
     let mut first: Option<gtk::ToggleButton> = None;
     for (label, category) in [
@@ -299,41 +423,25 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         }
     });
     let list_view = adw::ToolbarView::new();
-    list_view.add_top_bar(&list_header);
-    list_view.add_top_bar(&search_bar);
+    list_view.add_top_bar(&search_scope);
     list_view.add_top_bar(&categories);
     list_view.set_content(Some(&list_scroller));
 
     // Reader.
     let reader = reader::webview(link_clicked);
-    let flag_button = icon_button("non-starred-symbolic", "Suivre (s)", "win.flag");
-    let reader_header = adw::HeaderBar::builder().title_widget(&gtk::Label::new(None)).build();
-    for (icon, tooltip, action) in [
-        ("mail-reply-sender-symbolic", "Répondre (r)", "win.reply"),
-        ("mail-reply-all-symbolic", "Répondre à tous (a)", "win.reply-all"),
-        ("mail-forward-symbolic", "Transférer (f)", "win.forward"),
-    ] {
-        reader_header.pack_start(&icon_button(icon, tooltip, action));
-    }
-    reader_header.pack_end(&icon_button("user-trash-symbolic", "Supprimer (Suppr)", "win.delete"));
-    reader_header.pack_end(&icon_button("package-x-generic-symbolic", "Archiver (e)", "win.archive"));
-    reader_header.pack_end(&icon_button("mail-unread-symbolic", "Marquer comme non lu (u)", "win.unread"));
-    reader_header.pack_end(&flag_button);
     let reader_stack = gtk::Stack::new();
-    reader_stack.add_named(
-        &adw::StatusPage::builder().icon_name("mail-read-symbolic").title("Aucun message sélectionné").build(),
-        Some("empty"),
-    );
+    let empty_page = adw::StatusPage::builder().icon_name("mail-read-symbolic").title("Aucun message sélectionné").build();
+    reader_stack.add_named(&empty_page, Some("empty"));
     reader_stack.add_named(&reader, Some("thread"));
-    let reader_view = adw::ToolbarView::new();
-    reader_view.add_top_bar(&reader_header);
-    reader_view.set_content(Some(&reader_stack));
 
-    let inner = gtk::Paned::builder().start_child(&list_view).end_child(&reader_view).position(440).shrink_start_child(false).shrink_end_child(false).build();
-    let outer = gtk::Paned::builder().start_child(&sidebar_view).end_child(&inner).position(260).shrink_start_child(false).shrink_end_child(false).build();
+    let inner = gtk::Paned::builder().start_child(&list_view).end_child(&reader_stack).position(440).shrink_start_child(false).shrink_end_child(false).build();
+    let main_view = adw::ToolbarView::new();
+    main_view.add_top_bar(&header);
+    main_view.set_content(Some(&inner));
+    let outer = gtk::Paned::builder().start_child(&sidebar_view).end_child(&main_view).position(260).shrink_start_child(false).shrink_end_child(false).build();
     sidebar_view.set_width_request(200);
     list_view.set_width_request(320);
-    reader_view.set_width_request(360);
+    reader_stack.set_width_request(360);
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&outer));
     window.set_content(Some(&toasts));
@@ -348,11 +456,16 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         list_title,
         categories,
         spinner,
-        search_bar: search_bar.clone(),
         search: search.clone(),
+        search_scope,
+        search_all: Cell::new(true),
         reader,
         reader_stack,
+        empty_page,
         flag_button,
+        move_button: move_button.clone(),
+        rebuilding: Cell::new(false),
+        mailboxes: RefCell::default(),
         place: RefCell::new(Place::Unified),
         category: Cell::new(Some(Category::Primary)),
         items: RefCell::default(),
@@ -382,33 +495,57 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
             select_place(place);
         }
     });
-    list.connect_row_selected(|_, row| {
-        if let Some(row) = row {
-            open_thread(row.index() as usize);
+    // Ctrl/Shift-click and Ctrl+A select several; double-click or Enter opens a window.
+    list.connect_selected_rows_changed(|_| selection_changed());
+    list.connect_row_activated(|_, _| open_window());
+    let context = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    context.connect_pressed(|gesture, _, x, y| {
+        let ui = crate::ui();
+        let Some(row) = ui.list.row_at_y(y as i32) else { return };
+        if !row.is_selected() {
+            select_only(Some(&row));
         }
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        popup_menu(&ui.list, &message_menu(), x, y);
     });
+    list.add_controller(context);
+    let drag = gtk::DragSource::builder().actions(gdk::DragAction::MOVE).build();
+    drag.connect_prepare(|_, _, y| {
+        let ui = crate::ui();
+        let row = ui.list.row_at_y(y as i32)?;
+        if !row.is_selected() {
+            select_only(Some(&row));
+        }
+        Some(gdk::ContentProvider::for_value(&DRAG_MARKER.to_value()))
+    });
+    drag.connect_drag_begin(|_, drag| {
+        let count = ui().list.selected_rows().len();
+        let label = if count == 1 { "1 message".to_owned() } else { format!("{count} messages") };
+        gtk::DragIcon::for_drag(drag).set_child(Some(&gtk::Label::builder().label(label).css_classes(["card", "heading"]).build()));
+    });
+    list.add_controller(drag);
     search.connect_search_changed(|_| search_changed());
-    search.connect_stop_search(|entry| {
-        entry.set_text("");
-        ui().search_bar.set_search_mode(false);
-    });
+    search.connect_stop_search(|entry| entry.set_text(""));
     adw::StyleManager::default().connect_dark_notify(|_| render());
 
-    // Actions and shortcuts (single keys, like the web desktop; ignored while typing).
-    let actions: [(&str, fn()); 14] = [
+    let actions: [(&str, fn()); 18] = [
         ("compose", || compose_with(compose::Kind::New, "")),
         ("reply", || compose_with(compose::Kind::Reply, "")),
         ("reply-all", || compose_with(compose::Kind::ReplyAll, "")),
         ("forward", || compose_with(compose::Kind::Forward, "")),
-        ("archive", || move_open(Destination::Archive)),
-        ("delete", || move_open(Destination::Trash)),
+        ("archive", || move_selected(Destination::Archive)),
+        ("delete", || move_selected(Destination::Trash)),
+        ("junk", || move_selected(Destination::Junk)),
         ("flag", toggle_flag),
-        ("unread", mark_unread),
+        ("unread", toggle_unread),
+        ("open-window", open_window),
         ("sync", || act("syncNow", json!([null]))),
         ("search", || {
-            let ui = crate::ui();
-            ui.search_bar.set_search_mode(true);
-            ui.search.grab_focus();
+            ui().search.grab_focus();
+        }),
+        ("select-all", || ui().list.select_all()),
+        ("preferences", || {
+            dialogs::preferences(&ui().window);
         }),
         ("add-account", || dialogs::add_account(&ui().window)),
         ("mode", || {
@@ -435,12 +572,10 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         }),
         ("escape", || {
             let ui = crate::ui();
-            if ui.search_bar.is_search_mode() {
+            if !ui.search.text().is_empty() {
                 ui.search.set_text("");
-                ui.search_bar.set_search_mode(false);
             } else {
                 ui.list.unselect_all();
-                close_reader();
             }
         }),
     ];
@@ -449,29 +584,53 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         action.connect_activate(move |_, _| run());
         window.add_action(&action);
     }
-    set_thread_actions(false);
+    // Folder actions from the menus (the parameter is a mailbox or account id).
+    let targeted: [(&str, fn(String)); 4] = [
+        ("move-to", |mailbox_id| move_selected(Destination::Mailbox { mailbox_id })),
+        ("sync-account", |account_id| act("syncNow", json!([account_id]))),
+        ("load-older", |mailbox_id| act("loadOlder", json!([mailbox_id]))),
+        ("mark-all-read", mark_all_read),
+    ];
+    for (name, run) in targeted {
+        let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+        action.connect_activate(move |_, target| {
+            if let Some(id) = target.and_then(|t| t.get::<String>()) {
+                run(id);
+            }
+        });
+        window.add_action(&action);
+    }
+    update_actions();
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(|controller, key, _, state| {
         let window = controller.widget().and_downcast::<gtk::Window>();
         let typing = window.and_then(|w| gtk::prelude::GtkWindowExt::focus(&w)).is_some_and(|focus| focus.is::<gtk::Text>() || focus.is::<gtk::TextView>());
-        if typing || state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK) {
+        if typing {
             return glib::Propagation::Proceed;
         }
-        let action = match key {
-            gdk::Key::Delete | gdk::Key::KP_Delete => "delete",
-            gdk::Key::e => "archive",
-            gdk::Key::r => "reply",
-            gdk::Key::a => "reply-all",
-            gdk::Key::f => "forward",
-            gdk::Key::s => "flag",
-            gdk::Key::u => "unread",
-            gdk::Key::m => "unread",
-            gdk::Key::c => "compose",
-            gdk::Key::slash => "search",
-            gdk::Key::Escape => "escape",
-            gdk::Key::Down | gdk::Key::j => return step(1),
-            gdk::Key::Up | gdk::Key::k => return step(-1),
-            _ => return glib::Propagation::Proceed,
+        let action = if state.contains(gdk::ModifierType::CONTROL_MASK) {
+            match key {
+                gdk::Key::a => "select-all",
+                _ => return glib::Propagation::Proceed,
+            }
+        } else if state.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK) {
+            return glib::Propagation::Proceed;
+        } else {
+            match key {
+                gdk::Key::Delete | gdk::Key::KP_Delete | gdk::Key::BackSpace => "delete",
+                gdk::Key::e => "archive",
+                gdk::Key::r => "reply",
+                gdk::Key::a => "reply-all",
+                gdk::Key::f => "forward",
+                gdk::Key::s => "flag",
+                gdk::Key::u | gdk::Key::m => "unread",
+                gdk::Key::c => "compose",
+                gdk::Key::slash => "search",
+                gdk::Key::Escape => "escape",
+                gdk::Key::Down | gdk::Key::j => return step(1, state.contains(gdk::ModifierType::SHIFT_MASK)),
+                gdk::Key::Up | gdk::Key::k => return step(-1, state.contains(gdk::ModifierType::SHIFT_MASK)),
+                _ => return glib::Propagation::Proceed,
+            }
         };
         let _ = WidgetExt::activate_action(&ui().window, &format!("win.{action}"), None);
         glib::Propagation::Stop
@@ -479,12 +638,16 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
     window.add_controller(keys);
 }
 
-/// Arrow keys move through the list wherever the focus is.
-fn step(delta: i32) -> glib::Propagation {
+/// Arrow keys move through the list wherever the focus is; Shift extends the selection.
+fn step(delta: i32, extend: bool) -> glib::Propagation {
     let ui = crate::ui();
-    let current = ui.list.selected_row().map(|row| row.index()).unwrap_or(-1);
+    let selected = ui.list.selected_rows().iter().map(|row| row.index()).collect::<Vec<_>>();
+    let current = if delta > 0 { selected.iter().max() } else { selected.iter().min() }.copied().unwrap_or(-1);
     match ui.list.row_at_index((current + delta).max(0)) {
         Some(row) => {
+            if !extend {
+                ui.list.unselect_all();
+            }
             ui.list.select_row(Some(&row));
             row.grab_focus();
             glib::Propagation::Stop
@@ -493,13 +656,141 @@ fn step(delta: i32) -> glib::Propagation {
     }
 }
 
-fn set_thread_actions(enabled: bool) {
-    let window = ui().window.clone();
-    for name in ["reply", "reply-all", "forward", "archive", "delete", "flag", "unread"] {
-        if let Some(action) = window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+fn select_only(row: Option<&gtk::ListBoxRow>) {
+    let ui = crate::ui();
+    ui.list.unselect_all();
+    ui.list.select_row(row);
+}
+
+/// The selected rows' items, in list order.
+fn selected_items() -> Vec<Item> {
+    let ui = crate::ui();
+    let items = ui.items.borrow();
+    let mut indexes: Vec<usize> = ui.list.selected_rows().iter().map(|row| row.index() as usize).collect();
+    indexes.sort_unstable();
+    indexes.into_iter().filter_map(|index| items.get(index).cloned()).collect()
+}
+
+/// One message opens in the reader; several show their count.
+fn selection_changed() {
+    let ui = crate::ui();
+    if ui.rebuilding.get() {
+        return;
+    }
+    let rows = ui.list.selected_rows();
+    if let [row] = rows.as_slice() {
+        open_thread(row.index() as usize);
+    } else {
+        *ui.open.borrow_mut() = None;
+        ui.empty_page.set_title(&match rows.len() {
+            0 => "Aucun message sélectionné".to_owned(),
+            count => format!("{count} messages sélectionnés"),
+        });
+        ui.reader_stack.set_visible_child_name("empty");
+    }
+    update_actions();
+}
+
+fn update_actions() {
+    let ui = crate::ui();
+    let selected = selected_items();
+    let one = ui.open.borrow().is_some();
+    for (name, enabled) in [
+        ("reply", one),
+        ("reply-all", one),
+        ("forward", one),
+        ("open-window", !selected.is_empty()),
+        ("archive", !selected.is_empty()),
+        ("delete", !selected.is_empty()),
+        ("junk", !selected.is_empty()),
+        ("flag", !selected.is_empty()),
+        ("unread", !selected.is_empty()),
+        ("move-to", !selected.is_empty()),
+    ] {
+        if let Some(action) = ui.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
             action.set_enabled(enabled);
         }
     }
+    ui.move_button.set_sensitive(!selected.is_empty());
+    let flagged = !selected.is_empty() && selected.iter().all(|item| item.flagged);
+    ui.flag_button.set_icon_name(if flagged { "starred-symbolic" } else { "non-starred-symbolic" });
+}
+
+fn menu_item(label: &str, action: &str, target: &str) -> gio::MenuItem {
+    let item = gio::MenuItem::new(Some(label), None);
+    item.set_action_and_target_value(Some(action), Some(&target.to_variant()));
+    item
+}
+
+fn popup_menu(parent: &impl IsA<gtk::Widget>, menu: &gio::Menu, x: f64, y: f64) {
+    let popover = gtk::PopoverMenu::from_model(Some(menu));
+    popover.set_parent(parent);
+    popover.set_has_arrow(false);
+    popover.set_halign(gtk::Align::Start);
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    // Unparented after the clicked item's action has run.
+    popover.connect_closed(|popover| {
+        let popover = popover.clone();
+        glib::idle_add_local_once(move || popover.unparent());
+    });
+    popover.popup();
+}
+
+/// The folders of the selection's account.
+fn move_menu() -> gio::Menu {
+    let ui = crate::ui();
+    let menu = gio::Menu::new();
+    let account = selected_items().first().map(|item| item.latest.account_id.clone());
+    for mailbox in ui.mailboxes.borrow().iter().filter(|m| m.selectable && Some(&m.account_id) == account.as_ref()) {
+        menu.append_item(&menu_item(&format!("{}{}", "   ".repeat(mailbox.depth as usize), mailbox.name), "win.move-to", &mailbox.id));
+    }
+    menu
+}
+
+fn message_menu() -> gio::Menu {
+    let selected = selected_items();
+    let section = |entries: &[(&str, &str)]| {
+        let section = gio::Menu::new();
+        for (label, action) in entries {
+            section.append(Some(label), Some(action));
+        }
+        section
+    };
+    let menu = gio::Menu::new();
+    menu.append_section(None, &section(&[("Ouvrir dans une fenêtre", "win.open-window")]));
+    menu.append_section(None, &section(&[("Répondre", "win.reply"), ("Répondre à tous", "win.reply-all"), ("Transférer", "win.forward")]));
+    let read = if selected.iter().any(|item| item.unread) { "Marquer comme lu" } else { "Marquer comme non lu" };
+    let flag = if selected.iter().all(|item| item.flagged) { "Ne plus suivre" } else { "Suivre" };
+    menu.append_section(None, &section(&[(read, "win.unread"), (flag, "win.flag")]));
+    let moves = section(&[("Archiver", "win.archive"), ("Indésirable", "win.junk"), ("Supprimer", "win.delete")]);
+    moves.insert_submenu(0, Some("Déplacer vers"), &move_menu());
+    menu.append_section(None, &moves);
+    menu
+}
+
+/// Right-click menu of a sidebar row.
+fn on_context_click(row: &gtk::ListBoxRow, menu: impl Fn() -> gio::Menu + 'static) {
+    let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    click.connect_pressed(move |gesture, _, x, y| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        if let Some(row) = gesture.widget() {
+            popup_menu(&row, &menu(), x, y);
+        }
+    });
+    row.add_controller(click);
+}
+
+/// Messages dragged from the list onto this sidebar row go there.
+fn on_drop(row: &gtk::ListBoxRow, destination: Destination) {
+    let target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
+    target.connect_drop(move |_, value, _, _| {
+        if value.get::<String>().ok().as_deref() != Some(DRAG_MARKER) {
+            return false;
+        }
+        move_selected(destination.clone());
+        true
+    });
+    row.add_controller(target);
 }
 
 /// Unlocks the accounts with the passwords the server keeps, then syncs and starts listening.
@@ -526,8 +817,9 @@ fn start() {
         act("onForeground", json!([]));
         act("syncNow", json!([null]));
         load_threads(true);
+        devices::start();
         if accounts.is_empty() && !SIGNED_OUT.get() {
-            dialogs::add_account(&ui().window);
+            devices::welcome().await;
         }
     });
     glib::timeout_add_seconds_local(60, || {
@@ -610,21 +902,43 @@ pub async fn refresh_sidebar() {
         if count > 0 {
             line.append(&gtk::Label::builder().label(count.to_string()).css_classes(["dim-label", "caption"]).build());
         }
-        line
+        gtk::ListBoxRow::builder().child(&line).build()
     };
-    let unread: u32 = mailboxes.iter().filter(|m| matches!(m.role, Some(MailboxRole::Inbox))).map(|m| m.unread_count).sum();
-    sidebar.append(&row("mail-unread-symbolic", "Boîte de réception", unread, 0));
-    places.push(Some(Place::Unified));
-    for account in &accounts {
+    let heading = |label: &str, tooltip: &str| {
         let title = gtk::Label::builder()
-            .label(if account.display_name.is_empty() { &account.email } else { &account.display_name })
+            .label(label)
             .xalign(0.0)
             .css_classes(["heading"])
             .margin_top(12)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .tooltip_text(&account.email)
+            .tooltip_text(tooltip)
             .build();
-        let header = gtk::ListBoxRow::builder().child(&title).selectable(false).activatable(false).build();
+        gtk::ListBoxRow::builder().child(&title).selectable(false).activatable(false).build()
+    };
+    sidebar.append(&heading("Favoris", ""));
+    places.push(None);
+    let unread: u32 = mailboxes.iter().filter(|m| matches!(m.role, Some(MailboxRole::Inbox))).map(|m| m.unread_count).sum();
+    for (icon, label, count, place) in [
+        ("mail-unread-symbolic", "Boîte de réception", unread, Place::Unified),
+        ("media-record-symbolic", "Non lus", unread, Place::Unread),
+        ("starred-symbolic", "Suivis", 0, Place::Flagged),
+    ] {
+        let row = row(icon, label, count, 0);
+        if matches!(place, Place::Unified) {
+            on_drop(&row, Destination::Inbox);
+        }
+        sidebar.append(&row);
+        places.push(Some(place));
+    }
+    for account in &accounts {
+        let header = heading(if account.display_name.is_empty() { &account.email } else { &account.display_name }, &account.email);
+        let id = account.id.clone();
+        on_context_click(&header, move || {
+            let menu = gio::Menu::new();
+            menu.append_item(&menu_item("Relever le courrier", "win.sync-account", &id));
+            menu.append(Some("Réglages des comptes…"), Some("win.preferences"));
+            menu
+        });
         sidebar.append(&header);
         places.push(None);
         for mailbox in mailboxes.iter().filter(|m| m.account_id == account.id && m.selectable) {
@@ -639,14 +953,26 @@ pub async fn refresh_sidebar() {
                 _ => "folder-symbolic",
             };
             let count = if matches!(mailbox.role, Some(MailboxRole::Trash | MailboxRole::Junk | MailboxRole::Sent)) { 0 } else { mailbox.unread_count };
-            sidebar.append(&row(icon, &mailbox.name, count, mailbox.depth));
+            let row = row(icon, &mailbox.name, count, mailbox.depth);
+            on_drop(&row, Destination::Mailbox { mailbox_id: mailbox.id.clone() });
+            let (id, account_id) = (mailbox.id.clone(), mailbox.account_id.clone());
+            on_context_click(&row, move || {
+                let menu = gio::Menu::new();
+                menu.append_item(&menu_item("Tout marquer comme lu", "win.mark-all-read", &id));
+                menu.append_item(&menu_item("Charger les messages plus anciens", "win.load-older", &id));
+                menu.append_item(&menu_item("Relever le courrier", "win.sync-account", &account_id));
+                menu
+            });
+            sidebar.append(&row);
             places.push(Some(Place::Mailbox(mailbox.clone())));
         }
     }
     let current = ui.place.borrow().clone();
-    let index = places.iter().position(|place| place.as_ref().is_some_and(|p| p.same(&current))).unwrap_or(0);
+    let index = places.iter().position(|place| place.as_ref().is_some_and(|p| p.same(&current))).unwrap_or(1);
     *ui.places.borrow_mut() = places;
     *ui.accounts.borrow_mut() = accounts;
+    *ui.mailboxes.borrow_mut() = mailboxes;
+    ui.empty_page.set_description(ui.accounts.borrow().is_empty().then_some("Ajoutez un compte mail avec le bouton + ou depuis le menu."));
     sidebar.select_row(sidebar.row_at_index(index as i32).as_ref());
 }
 
@@ -654,6 +980,8 @@ fn select_place(place: Place) {
     let ui = crate::ui();
     let (title, subtitle) = match &place {
         Place::Unified => ("Boîte de réception".to_owned(), "Tous les comptes".to_owned()),
+        Place::Unread => ("Non lus".to_owned(), "Tous les comptes".to_owned()),
+        Place::Flagged => ("Suivis".to_owned(), "Tous les comptes".to_owned()),
         Place::Mailbox(mailbox) => (
             mailbox.name.clone(),
             ui.accounts.borrow().iter().find(|a| a.id == mailbox.account_id).map(|a| a.email.clone()).unwrap_or_default(),
@@ -717,9 +1045,11 @@ fn redraw_row(index: usize) {
     }
 }
 
+/// Replaces (or extends) the list, keeping the selection.
 fn set_items(items: Vec<Item>, append: bool) {
     let ui = crate::ui();
-    let open_key = ui.open.borrow().as_ref().map(|open| open.item.key.clone());
+    let selected: HashSet<String> = selected_items().into_iter().map(|item| item.key).collect();
+    ui.rebuilding.set(true);
     if !append {
         while let Some(row) = ui.list.row_at_index(0) {
             ui.list.remove(&row);
@@ -729,18 +1059,20 @@ fn set_items(items: Vec<Item>, append: bool) {
     for item in items {
         let row = gtk::ListBoxRow::builder().child(&thread_content(&item)).build();
         ui.list.append(&row);
-        let selected = open_key.as_deref() == Some(item.key.as_str());
+        let reselect = selected.contains(&item.key);
         ui.items.borrow_mut().push(item);
-        if selected {
+        if reselect {
             ui.list.select_row(Some(&row));
         }
     }
+    ui.rebuilding.set(false);
+    selection_changed();
 }
 
 fn scope() -> ThreadScope {
     match &*ui().place.borrow() {
-        Place::Unified => ThreadScope::Unified,
         Place::Mailbox(mailbox) => ThreadScope::Mailbox { mailbox_id: mailbox.id.clone() },
+        _ => ThreadScope::Unified,
     }
 }
 
@@ -759,7 +1091,7 @@ fn load_threads(reset: bool) {
     ui.loading.set(true);
     let generation = ui.generation.get();
     let category = if ui.place.borrow().categorized() { ui.category.get() } else { None };
-    let args = json!([scope(), ThreadFilter::default(), category, *ui.cursor.borrow(), 50]);
+    let args = json!([scope(), ui.place.borrow().filter(), category, *ui.cursor.borrow(), 50]);
     glib::spawn_future_local(async move {
         let page = rpc::<ThreadPage>("listThreads", args).await;
         let ui = crate::ui();
@@ -785,7 +1117,7 @@ fn refresh_threads() {
     let generation = ui.generation.get();
     let limit = ui.items.borrow().len().max(50);
     let category = if ui.place.borrow().categorized() { ui.category.get() } else { None };
-    let args = json!([scope(), ThreadFilter::default(), category, null, limit]);
+    let args = json!([scope(), ui.place.borrow().filter(), category, null, limit]);
     glib::spawn_future_local(async move {
         let Ok(page) = rpc::<ThreadPage>("listThreads", args).await else { return };
         let ui = crate::ui();
@@ -802,6 +1134,7 @@ fn refresh_threads() {
 fn search_changed() {
     let ui = crate::ui();
     let query = ui.search.text().to_string();
+    ui.search_scope.set_visible(!query.is_empty());
     if query.trim().is_empty() {
         load_threads(true);
         return;
@@ -809,8 +1142,14 @@ fn search_changed() {
     ui.generation.set(ui.generation.get() + 1);
     let generation = ui.generation.get();
     ui.exhausted.set(true);
+    // Everywhere (no mailbox ids), or the current folder (favorites: every inbox).
+    let mailbox_ids: Vec<String> = match &*ui.place.borrow() {
+        _ if ui.search_all.get() => vec![],
+        Place::Mailbox(mailbox) => vec![mailbox.id.clone()],
+        _ => ui.mailboxes.borrow().iter().filter(|m| matches!(m.role, Some(MailboxRole::Inbox))).map(|m| m.id.clone()).collect(),
+    };
     glib::spawn_future_local(async move {
-        let hits = rpc::<Vec<SearchHit>>("search", json!([query, 100, []])).await;
+        let hits = rpc::<Vec<SearchHit>>("search", json!([query, 100, mailbox_ids])).await;
         let ui = crate::ui();
         if ui.generation.get() != generation {
             return;
@@ -836,13 +1175,6 @@ fn search_changed() {
     });
 }
 
-fn close_reader() {
-    let ui = crate::ui();
-    *ui.open.borrow_mut() = None;
-    ui.reader_stack.set_visible_child_name("empty");
-    set_thread_actions(false);
-}
-
 fn open_thread(index: usize) {
     let ui = crate::ui();
     let Some(item) = ui.items.borrow().get(index).cloned() else { return };
@@ -850,8 +1182,6 @@ fn open_thread(index: usize) {
         return;
     }
     *ui.open.borrow_mut() = Some(Open { item: item.clone(), messages: vec![] });
-    ui.flag_button.set_icon_name(if item.flagged { "starred-symbolic" } else { "non-starred-symbolic" });
-    set_thread_actions(true);
     ui.reader_stack.set_visible_child_name("thread");
     ui.reader.load_html("", None);
     if item.unread {
@@ -873,6 +1203,20 @@ async fn load_messages(item: Item) {
     if unchanged {
         return;
     }
+    let messages = with_bodies(emails).await;
+    let ui = crate::ui();
+    let mut open = ui.open.borrow_mut();
+    if let Some(open) = open.as_mut().filter(|open| open.item.key == item.key) {
+        open.messages = messages;
+    } else {
+        return;
+    }
+    drop(open);
+    render();
+}
+
+/// The bodies, fetched in parallel.
+async fn with_bodies(emails: Vec<EmailSummary>) -> Messages {
     let pending: Vec<_> = emails
         .iter()
         .map(|email| {
@@ -884,15 +1228,7 @@ async fn load_messages(item: Item) {
     for (email, body) in emails.into_iter().zip(pending) {
         messages.push((email, body.await.ok().and_then(Result::ok)));
     }
-    let ui = crate::ui();
-    let mut open = ui.open.borrow_mut();
-    if let Some(open) = open.as_mut().filter(|open| open.item.key == item.key) {
-        open.messages = messages;
-    } else {
-        return;
-    }
-    drop(open);
-    render();
+    messages
 }
 
 fn refresh_open_thread() {
@@ -952,51 +1288,116 @@ fn compose_with(kind: compose::Kind, to: &str) {
     compose::open(&ui.window, &accounts, kind, source, to);
 }
 
-/// Archive or trash; the next thread opens, like the web desktop.
-fn move_open(destination: Destination) {
+/// Archive, trash, junk or a folder, for the whole selection; the next message gets selected.
+fn move_selected(destination: Destination) {
     let ui = crate::ui();
-    let Some(item) = ui.open.borrow().as_ref().map(|open| open.item.clone()) else { return };
-    let index = ui.items.borrow().iter().position(|i| i.key == item.key);
-    if let Some(index) = index {
-        ui.items.borrow_mut().remove(index);
-        if let Some(row) = ui.list.row_at_index(index as i32) {
-            ui.list.remove(&row);
+    let mut targets = selected_items();
+    if let Destination::Mailbox { mailbox_id } = &destination {
+        let account = ui.mailboxes.borrow().iter().find(|m| &m.id == mailbox_id).map(|m| m.account_id.clone());
+        let count = targets.len();
+        targets.retain(|item| Some(&item.latest.account_id) == account.as_ref());
+        if targets.len() < count {
+            toast("Les messages ne peuvent pas changer de compte");
         }
-        close_reader();
-        let next = ui.list.row_at_index(index as i32).or_else(|| ui.list.row_at_index(index as i32 - 1));
-        ui.list.select_row(next.as_ref());
-    } else {
-        close_reader();
+        targets.retain(|item| &item.mailbox_id != mailbox_id);
     }
-    act("moveThread", json!([item.mailbox_id, item.thread_id, destination, 0]));
+    let Some(first) = ui.list.selected_rows().iter().map(|row| row.index()).min() else { return };
+    if targets.is_empty() {
+        return;
+    }
+    ui.rebuilding.set(true);
+    for item in &targets {
+        let index = ui.items.borrow().iter().position(|i| i.key == item.key);
+        if let Some(index) = index {
+            ui.items.borrow_mut().remove(index);
+            if let Some(row) = ui.list.row_at_index(index as i32) {
+                ui.list.remove(&row);
+            }
+        }
+        act("moveThread", json!([item.mailbox_id, item.thread_id, destination, 0]));
+    }
+    ui.rebuilding.set(false);
+    let next = ui.list.row_at_index(first).or_else(|| ui.list.row_at_index(first - 1));
+    select_only(next.as_ref());
+    selection_changed();
+}
+
+/// Adds or removes a keyword on every selected thread.
+fn set_keyword(targets: &[Item], keyword: Keyword, add: bool, update: impl Fn(&mut Item)) {
+    let ui = crate::ui();
+    let (added, removed) = if add { (vec![keyword], vec![]) } else { (vec![], vec![keyword]) };
+    for item in targets {
+        act("setThreadKeywords", json!([item.mailbox_id, item.thread_id, added, removed]));
+        let index = ui.items.borrow().iter().position(|i| i.key == item.key);
+        if let Some(index) = index {
+            update(&mut ui.items.borrow_mut()[index]);
+            redraw_row(index);
+        }
+    }
+    update_actions();
 }
 
 fn toggle_flag() {
-    let ui = crate::ui();
-    let Some(item) = ui.open.borrow().as_ref().map(|open| open.item.clone()) else { return };
-    let flagged = !item.flagged;
-    let (add, remove) = if flagged { (vec![Keyword::Flagged], vec![]) } else { (vec![], vec![Keyword::Flagged]) };
-    act("setThreadKeywords", json!([item.mailbox_id, item.thread_id, add, remove]));
-    if let Some(open) = ui.open.borrow_mut().as_mut() {
-        open.item.flagged = flagged;
-    }
-    ui.flag_button.set_icon_name(if flagged { "starred-symbolic" } else { "non-starred-symbolic" });
-    let index = ui.items.borrow().iter().position(|i| i.key == item.key);
-    if let Some(index) = index {
-        ui.items.borrow_mut()[index].flagged = flagged;
-        redraw_row(index);
-    }
+    let targets = selected_items();
+    let flagged = !targets.iter().all(|item| item.flagged);
+    set_keyword(&targets, Keyword::Flagged, flagged, |item| item.flagged = flagged);
 }
 
-fn mark_unread() {
+/// Unread if all are read, else read.
+fn toggle_unread() {
+    let targets = selected_items();
+    let unread = targets.iter().all(|item| !item.unread);
+    set_keyword(&targets, Keyword::Seen, !unread, |item| item.unread = unread);
+}
+
+// ponytail: one RPC per thread and the first 500 unread threads; a core "mark mailbox read" if folders get bigger.
+fn mark_all_read(mailbox_id: String) {
+    glib::spawn_future_local(async move {
+        let args = json!([ThreadScope::Mailbox { mailbox_id }, ThreadFilter { unread: true, ..ThreadFilter::default() }, null, null, 500]);
+        match rpc::<ThreadPage>("listThreads", args).await {
+            Ok(page) => {
+                for thread in page.threads {
+                    act("setThreadKeywords", json!([thread.mailbox_id, thread.thread_id, [Keyword::Seen], []]));
+                }
+            }
+            Err(error) => toast(&error),
+        }
+    });
+}
+
+/// The first selected thread in a window of its own (double-click, Enter, Ctrl+O).
+fn open_window() {
+    let Some(item) = selected_items().into_iter().next() else { return };
     let ui = crate::ui();
-    let Some(item) = ui.open.borrow().as_ref().map(|open| open.item.clone()) else { return };
-    act("setThreadKeywords", json!([item.mailbox_id, item.thread_id, [], [Keyword::Seen]]));
-    let index = ui.items.borrow().iter().position(|i| i.key == item.key);
-    if let Some(index) = index {
-        ui.items.borrow_mut()[index].unread = true;
-        redraw_row(index);
+    let subject = item.latest.subject.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "(sans objet)".into());
+    let window = adw::Window::builder().application(&ui.app).title(&subject).default_width(860).default_height(760).build();
+    let messages: Rc<RefCell<Messages>> = Rc::default();
+    let header = adw::HeaderBar::new();
+    for (icon, tooltip, kind) in [
+        ("mail-reply-sender-symbolic", "Répondre", compose::Kind::Reply),
+        ("mail-reply-all-symbolic", "Répondre à tous", compose::Kind::ReplyAll),
+        ("mail-forward-symbolic", "Transférer", compose::Kind::Forward),
+    ] {
+        let button = gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).build();
+        let (window, messages) = (window.clone(), messages.clone());
+        button.connect_clicked(move |_| {
+            if let Some(source) = messages.borrow().last().cloned() {
+                compose::open(&window, &crate::ui().accounts.borrow(), kind, Some(source), "");
+            }
+        });
+        header.pack_start(&button);
     }
-    ui.list.unselect_all();
-    close_reader();
+    let view = reader::webview(link_clicked);
+    let content = adw::ToolbarView::new();
+    content.add_top_bar(&header);
+    content.set_content(Some(&view));
+    window.set_content(Some(&content));
+    window.present();
+    glib::spawn_future_local(async move {
+        let Ok(emails) = rpc::<Vec<EmailSummary>>("threadEmails", json!([item.thread_id, item.mailbox_id])).await else { return };
+        *messages.borrow_mut() = with_bodies(emails).await;
+        // ponytail: "show remote images" here applies to the main reader's set and needs a reopen.
+        let html = reader::page(&subject, &messages.borrow(), &crate::ui().remote_allowed.borrow(), adw::StyleManager::default().is_dark());
+        view.load_html(&html, None);
+    });
 }

@@ -15,10 +15,17 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Digest;
+use zeroize::Zeroizing;
+
+/// A token or key held in memory, wiped on drop.
+type Secret = Zeroizing<String>;
 
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/tmp".into())
 }
+
+/// mail-web's single user in local mode.
+pub(crate) const LOCAL_USER: &str = "local";
 
 pub fn data_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("openmailbox")
@@ -55,22 +62,90 @@ pub struct Settings {
     pub client_id: Option<String>,
     pub token_endpoint: Option<String>,
     pub refresh_token: Option<String>,
+    /// The keyring could not be read at load: `refresh_token: None` then means "unknown", and
+    /// `save` must not delete the stored token.
+    #[serde(skip)]
+    keyring_unread: bool,
 }
 
 /// Returned when the server no longer accepts our credentials: sign in again.
 pub const SIGNED_OUT: &str = "Session expirée : reconnectez-vous au serveur";
 
+const KEYRING_ATTRS: [(&str, &str); 2] = [("application", "fr.croci.openmailbox"), ("kind", "oidc-refresh-token")];
+
+/// Runs a keyring future on its own thread and runtime: callers may already sit inside a runtime.
+pub(crate) fn keyring<T: Send>(f: impl std::future::Future<Output = oo7::Result<T>> + Send) -> Option<T> {
+    std::thread::scope(|s| {
+        s.spawn(|| tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?.block_on(f).ok())
+            .join()
+            .ok()
+            .flatten()
+    })
+}
+
+/// `None` when the keyring is unavailable (headless, locked, not ready), `Some(None)` when it
+/// holds no token.
+fn keyring_get() -> Option<Option<String>> {
+    let secret = keyring(async {
+        let items = oo7::Keyring::new().await?.search_items(&KEYRING_ATTRS).await?;
+        match items.first() {
+            Some(item) => Ok(Some(item.secret().await?)),
+            None => Ok(None),
+        }
+    })?;
+    Some(secret.and_then(|secret| String::from_utf8(secret.as_bytes().to_vec()).ok()))
+}
+
+/// `false` when the keyring is unavailable. `None` removes the entry.
+fn keyring_set(token: Option<&str>) -> bool {
+    keyring(async {
+        let keyring = oo7::Keyring::new().await?;
+        match token {
+            Some(t) => keyring.create_item("Open Mailbox refresh token", &KEYRING_ATTRS, oo7::Secret::text(t), true).await,
+            None => keyring.delete(&KEYRING_ATTRS).await,
+        }
+    })
+    .is_some()
+}
+
 impl Settings {
     /// `None` on first launch.
     pub fn load() -> Option<Settings> {
-        serde_json::from_slice(&std::fs::read(settings_path()).ok()?).ok()
+        let mut settings: Settings = serde_json::from_slice(&std::fs::read(settings_path()).ok()?).ok()?;
+        if settings.refresh_token.is_some() {
+            // Token still in the file (old version, or no keyring last time): move it if we can.
+            if keyring_set(settings.refresh_token.as_deref()) {
+                settings.save();
+            }
+        } else if settings.token_endpoint.is_some() {
+            match keyring_get() {
+                Some(token) => settings.refresh_token = token,
+                None => settings.keyring_unread = true,
+            }
+        }
+        Some(settings)
     }
 
-    // ponytail: refresh token in a 0600 file, move it to libsecret if the keyring matters.
+    /// What `save` writes to the keyring (`None` = leave it alone). A token the keyring failed
+    /// to give us at load is not deleted just because it is missing from memory.
+    fn keyring_write(&self) -> Option<Option<&str>> {
+        match (&self.refresh_token, self.keyring_unread) {
+            (None, true) => None,
+            (token, _) => Some(token.as_deref()),
+        }
+    }
+
+    /// The refresh token goes to the keyring; the 0600 file keeps it only when there is no keyring.
     pub fn save(&self) {
+        let mut on_disk = self.clone();
+        if let Some(token) = self.keyring_write()
+            && keyring_set(token)
+        {
+            on_disk.refresh_token = None;
+        }
         let path = settings_path();
         let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let _ = std::fs::write(&path, serde_json::to_vec_pretty(self).unwrap());
+        let _ = std::fs::write(&path, serde_json::to_vec_pretty(&on_disk).unwrap());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -80,20 +155,20 @@ impl Settings {
 }
 
 struct Tokens {
-    access: String,
-    refresh: Option<String>,
+    access: Secret,
+    refresh: Option<Secret>,
     expires: Instant,
 }
 
 enum Auth {
     /// The in-process server's launch token.
-    Cookie(String),
-    Session(String),
+    Cookie(Secret),
+    Session(Secret),
     Oidc { client_id: String, token_endpoint: String, tokens: Mutex<Tokens> },
 }
 
 pub struct Client {
-    base: String,
+    pub base: String,
     auth: Auth,
     agent: ureq::Agent,
     _runtime: Option<tokio::runtime::Runtime>,
@@ -130,40 +205,50 @@ fn token_request(token_endpoint: &str, form: &[(&str, &str)]) -> Result<Tokens, 
     }
     let body: Value = response.body_mut().read_json().map_err(|e| e.to_string())?;
     Ok(Tokens {
-        access: body["access_token"].as_str().ok_or("no access_token")?.to_owned(),
-        refresh: body["refresh_token"].as_str().map(str::to_owned),
+        access: Secret::new(body["access_token"].as_str().ok_or("no access_token")?.to_owned()),
+        refresh: body["refresh_token"].as_str().map(|t| Secret::new(t.to_owned())),
         expires: Instant::now() + Duration::from_secs(body["expires_in"].as_u64().unwrap_or(300)),
     })
 }
 
 impl Client {
-    /// Starts the mail core here, behind 127.0.0.1 and a per-launch token.
-    pub fn local() -> Client {
-        let token = uuid::Uuid::new_v4().simple().to_string();
+    /// Starts the mail core here, behind 127.0.0.1 and a per-launch token. With the vault's
+    /// `(database, passwords)` keys, both are encrypted (a plaintext database is converted first).
+    pub fn local(keys: Option<(&[u8; 32], &[u8; 32])>) -> Result<Client, String> {
+        if let Some((database_key, secrets_key)) = keys {
+            let user_dir = data_dir().join(LOCAL_USER);
+            crate::vault::migrate_secrets(&data_dir(), &user_dir, secrets_key)?;
+            // Same path mail-web opens (`<data>/<user>/mail`): MailCore keeps one core per directory,
+            // so mail-web gets this encrypted one. Opening here also runs the plaintext → SQLCipher
+            // conversion before the window, not inside an RPC with a timeout.
+            std::fs::create_dir_all(user_dir.join("mail")).map_err(|e| e.to_string())?;
+            mail_ffi::MailCore::open_encrypted(user_dir.join("mail").to_string_lossy().into_owned(), Some(database_key.to_vec()))
+                .map_err(|e| e.to_string())?;
+        }
+        let token = random_token()?;
         let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
         let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).expect("bind 127.0.0.1");
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let router = mail_web::router(mail_web::Options {
             data_dir: data_dir(),
-            web_dir: data_dir().join("no-web-ui"),
-            user_header: String::new(),
-            single_user: Some("local".into()),
-            access_token: Some(token.clone()),
-            oidc: None,
-        });
+            single_user: Some(LOCAL_USER.into()),
+            access_token: Some(token.to_string()),
+            vault_key: keys.map(|(_, secrets_key)| *secrets_key),
+            ..mail_web::Options::default()
+        })?;
         runtime.spawn(async move {
             if let Err(error) = mail_web::serve(listener, router).await {
                 eprintln!("mail server stopped: {error}");
             }
         });
-        Client { base, auth: Auth::Cookie(token), agent: agent(Some(Duration::from_secs(120))), _runtime: Some(runtime) }
+        Ok(Client { base, auth: Auth::Cookie(token), agent: agent(Some(Duration::from_secs(120))), _runtime: Some(runtime) })
     }
 
     /// A signed-in server from the saved settings.
     pub fn remote(settings: &Settings) -> Option<Client> {
         let base = settings.server.clone()?.trim_end_matches('/').to_owned();
         if let Some(token) = &settings.session_token {
-            let auth = Auth::Session(token.clone());
+            let auth = Auth::Session(Secret::new(token.clone()));
             return Some(Client { base, auth, agent: agent(Some(Duration::from_secs(120))), _runtime: None });
         }
         Some(Client {
@@ -172,8 +257,8 @@ impl Client {
                 client_id: settings.client_id.clone()?,
                 token_endpoint: settings.token_endpoint.clone()?,
                 tokens: Mutex::new(Tokens {
-                    access: String::new(),
-                    refresh: settings.refresh_token.clone(),
+                    access: Secret::default(),
+                    refresh: settings.refresh_token.clone().map(Secret::new),
                     expires: Instant::now(),
                 }),
             },
@@ -189,14 +274,14 @@ impl Client {
     /// Ends the server session (an OIDC sign-in just forgets its tokens).
     pub fn logout(&self) {
         if let Auth::Session(token) = &self.auth {
-            let _ = self.agent.post(format!("{}/api/logout", self.base)).header("authorization", format!("Bearer {token}")).send_empty();
+            let _ = self.agent.post(format!("{}/api/logout", self.base)).header("authorization", &*Secret::new(format!("Bearer {}", **token))).send_empty();
         }
     }
 
-    fn auth_header(&self, force_refresh: bool) -> Result<(&'static str, String), String> {
+    fn auth_header(&self, force_refresh: bool) -> Result<(&'static str, Secret), String> {
         let (client_id, token_endpoint, tokens) = match &self.auth {
-            Auth::Cookie(token) => return Ok(("cookie", format!("omw_token={token}"))),
-            Auth::Session(token) => return Ok(("authorization", format!("Bearer {token}"))),
+            Auth::Cookie(token) => return Ok(("cookie", Secret::new(format!("omw_token={}", **token)))),
+            Auth::Session(token) => return Ok(("authorization", Secret::new(format!("Bearer {}", **token)))),
             Auth::Oidc { client_id, token_endpoint, tokens } => (client_id, token_endpoint, tokens),
         };
         let mut tokens = tokens.lock().unwrap();
@@ -204,18 +289,18 @@ impl Client {
             let refresh = tokens.refresh.clone().ok_or(SIGNED_OUT)?;
             let fresh = token_request(
                 token_endpoint,
-                &[("grant_type", "refresh_token"), ("refresh_token", &refresh), ("client_id", client_id)],
+                &[("grant_type", "refresh_token"), ("refresh_token", &*refresh), ("client_id", client_id)],
             )
             .map_err(|_| SIGNED_OUT.to_owned())?;
             if fresh.refresh.is_some() && fresh.refresh != tokens.refresh {
                 let mut settings = Settings::load().unwrap_or_default();
-                settings.refresh_token = fresh.refresh.clone();
+                settings.refresh_token = fresh.refresh.as_deref().cloned();
                 settings.save();
             }
             let refresh = fresh.refresh.clone().or(tokens.refresh.take());
             *tokens = Tokens { refresh, ..fresh };
         }
-        Ok(("authorization", format!("Bearer {}", tokens.access)))
+        Ok(("authorization", Secret::new(format!("Bearer {}", *tokens.access))))
     }
 
     /// Sends with the credentials, once more with a refreshed token after a 401.
@@ -323,11 +408,57 @@ pub fn normalize_server(server: &str) -> String {
     if server.contains("://") { server.to_owned() } else { format!("https://{server}") }
 }
 
-/// The server's OIDC provider `(issuer, client_id)`, if it has one; errors when it isn't a server.
-pub fn auth_config(server: &str) -> Result<Option<(String, String)>, String> {
-    let config = get_json(&format!("{server}/api/auth-config"))
-        .map_err(|e| format!("Ce n'est pas un serveur Open Mailbox ({e})"))?;
-    Ok(config["oidc"]["issuer"].as_str().zip(config["oidc"]["clientId"].as_str()).map(|(i, c)| (i.to_owned(), c.to_owned())))
+/// What `/.well-known/openmailbox` says about a server.
+#[derive(Debug, PartialEq)]
+pub struct ServerInfo {
+    pub name: String,
+    pub protocol_version: String,
+    pub server_version: String,
+    /// Server users with a name and password.
+    pub password: bool,
+    /// The OIDC provider `(issuer, client_id)`.
+    pub oidc: Option<(String, String)>,
+}
+
+/// HTTPS, except on this machine.
+pub fn secure_enough(server: &str) -> bool {
+    let Ok(url) = url::Url::parse(server) else { return false };
+    url.scheme() == "https"
+        || (url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+}
+
+fn parse_server_info(body: &Value) -> Option<ServerInfo> {
+    if body["protocol"].as_str() != Some("openmailbox") {
+        return None;
+    }
+    let text = |value: &Value| value.as_str().map(str::to_owned).or_else(|| value.as_u64().map(|n| n.to_string()));
+    let auth = &body["auth"];
+    // `auth` as a list of methods or as `{method: true}`.
+    let offers = |method: &str| auth.as_array().is_some_and(|list| list.iter().any(|m| m == method)) || auth[method].as_bool() == Some(true);
+    let oidc = &body["oidc"];
+    Some(ServerInfo {
+        name: text(&body["name"]).unwrap_or_default(),
+        protocol_version: text(&body["version"])?,
+        server_version: text(&body["server_version"]).unwrap_or_default(),
+        password: offers("password"),
+        oidc: oidc["issuer"]
+            .as_str()
+            .zip(oidc["clientId"].as_str().or(oidc["client_id"].as_str()))
+            .map(|(issuer, client)| (issuer.to_owned(), client.to_owned())),
+    })
+}
+
+/// Checks that `server` is an Open Mailbox server before anything is sent to it.
+pub fn server_info(server: &str) -> Result<ServerInfo, String> {
+    if !secure_enough(server) {
+        return Err("Le serveur doit être en HTTPS (sauf sur cet ordinateur).".into());
+    }
+    let body = get_json(&format!("{server}/.well-known/openmailbox")).map_err(|e| format!("Ce n'est pas un serveur Open Mailbox ({e})"))?;
+    let info = parse_server_info(&body).ok_or("Ce n'est pas un serveur Open Mailbox (réponse inattendue)")?;
+    if info.protocol_version != "1" {
+        return Err(format!("Protocole Open Mailbox v{} non pris en charge : mettez l'application à jour", info.protocol_version));
+    }
+    Ok(info)
 }
 
 /// Signs in as a server user.
@@ -350,6 +481,12 @@ pub fn password_login(server: &str, username: &str, password: &str) -> Result<Se
     })
 }
 
+/// 32 random bytes, base64url (PKCE verifier, OAuth state, launch token).
+fn random_token() -> Result<Secret, String> {
+    let bytes = mail_crypto::random_key().map_err(|e| e.to_string())?;
+    Ok(Secret::new(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes.as_slice())))
+}
+
 /// Signs in with the server's OIDC provider in the browser; the settings hold a refresh token.
 pub fn oidc_login(server: &str, issuer: &str, client_id: &str) -> Result<Settings, String> {
     let discovery = get_json(&format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/')))?;
@@ -358,9 +495,9 @@ pub fn oidc_login(server: &str, issuer: &str, client_id: &str) -> Result<Setting
 
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr().unwrap().port());
-    let verifier = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    let verifier = random_token()?;
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
-    let state = uuid::Uuid::new_v4().simple().to_string();
+    let state = random_token()?;
     let mut url = url::Url::parse(authorize).map_err(|e| e.to_string())?;
     url.query_pairs_mut()
         .append_pair("response_type", "code")
@@ -380,7 +517,7 @@ pub fn oidc_login(server: &str, issuer: &str, client_id: &str) -> Result<Setting
             ("code", &code),
             ("redirect_uri", &redirect),
             ("client_id", client_id),
-            ("code_verifier", &verifier),
+            ("code_verifier", &*verifier),
         ],
     )?;
     Ok(Settings {
@@ -388,7 +525,8 @@ pub fn oidc_login(server: &str, issuer: &str, client_id: &str) -> Result<Setting
         session_token: None,
         client_id: Some(client_id.to_owned()),
         token_endpoint: Some(token_endpoint.to_owned()),
-        refresh_token: Some(tokens.refresh.ok_or("le fournisseur n'a pas donné de refresh token (scope offline_access)")?),
+        refresh_token: Some(tokens.refresh.as_deref().cloned().ok_or("le fournisseur n'a pas donné de refresh token (scope offline_access)")?),
+        ..Settings::default()
     })
 }
 
@@ -461,7 +599,66 @@ pub fn attachment_name(disposition: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::attachment_name;
+    use super::{Settings, attachment_name};
+
+    #[test]
+    fn unread_keyring_token_is_never_deleted() {
+        let mut settings = Settings { token_endpoint: Some("https://idp/token".into()), keyring_unread: true, ..Settings::default() };
+        // Keyring failed at load: saving an unrelated setting leaves the stored token alone.
+        assert_eq!(settings.keyring_write(), None);
+        // A token set since then (refresh) is still written.
+        settings.refresh_token = Some("t".into());
+        assert_eq!(settings.keyring_write(), Some(Some("t")));
+        // Keyring read fine and holds nothing (or signed out): `None` deletes as before.
+        let settings = Settings { refresh_token: None, ..Settings::default() };
+        assert_eq!(settings.keyring_write(), Some(None));
+        // The flag is runtime state only.
+        assert!(!serde_json::to_string(&Settings { keyring_unread: true, ..Settings::default() }).unwrap().contains("keyring"));
+    }
+
+    #[test]
+    fn local_mode_encrypts_database_and_passwords() {
+        let dir = std::env::temp_dir().join(format!("omb-desktop-local-{}", uuid::Uuid::new_v4().simple()));
+        // SAFETY: the only test reading XDG_DATA_HOME.
+        unsafe { std::env::set_var("XDG_DATA_HOME", &dir) };
+        let user = super::data_dir().join(super::LOCAL_USER);
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(user.join("secrets.json"), br#"{"acc":"imap pw"}"#).unwrap();
+        let (database, secrets) = (mail_crypto::random_key().unwrap(), mail_crypto::random_key().unwrap());
+        let client = super::Client::local(Some((&database, &secrets))).unwrap();
+        // mail-web got the encrypted core and the vault key: the stored password is still there.
+        assert!(client.call::<bool>("hasSecret", serde_json::json!(["acc"])).unwrap());
+        assert!(client.call::<Vec<mail_ffi::Account>>("listAccounts", serde_json::json!([])).unwrap().is_empty());
+        assert!(!user.join("secrets.json").exists());
+        assert!(!dir.join("openmailbox/vault.key").exists(), "no key file next to the data");
+        let header = std::fs::read(user.join("mail/mail.db")).unwrap();
+        assert!(!header.starts_with(b"SQLite format 3"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn checks_open_mailbox_servers() {
+        use super::{ServerInfo, parse_server_info, secure_enough};
+        assert!(secure_enough("https://mail.example.fr") && secure_enough("http://localhost:8080") && secure_enough("http://127.0.0.1"));
+        assert!(!secure_enough("http://mail.example.fr") && !secure_enough("mail.example.fr"));
+        let body = serde_json::json!({
+            "protocol": "openmailbox", "version": "1", "name": "Maison", "server_version": "0.4.0",
+            "capabilities": ["sync"], "auth": ["password", "oidc"],
+            "oidc": { "issuer": "https://id.example.fr", "clientId": "omb" }
+        });
+        assert_eq!(
+            parse_server_info(&body),
+            Some(ServerInfo {
+                name: "Maison".into(),
+                protocol_version: "1".into(),
+                server_version: "0.4.0".into(),
+                password: true,
+                oidc: Some(("https://id.example.fr".into(), "omb".into())),
+            })
+        );
+        assert!(!parse_server_info(&serde_json::json!({ "protocol": "openmailbox", "version": 1, "auth": { "password": false } })).unwrap().password);
+        assert_eq!(parse_server_info(&serde_json::json!({ "status": "ok" })), None);
+    }
 
     #[test]
     fn decodes_attachment_names() {

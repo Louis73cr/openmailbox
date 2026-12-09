@@ -118,7 +118,7 @@ pub fn open(parent: &impl IsA<gtk::Window>, accounts: &[Account], kind: Kind, so
         .build();
     let toasts = adw::ToastOverlay::new();
     let header = adw::HeaderBar::new();
-    let send = gtk::Button::builder().label("Envoyer").css_classes(["suggested-action"]).build();
+    let send = gtk::Button::builder().label("Envoyer").tooltip_text("Envoyer (Ctrl+Entrée)").css_classes(["suggested-action"]).build();
     let attach = gtk::Button::builder().icon_name("mail-attachment-symbolic").tooltip_text("Joindre un fichier").build();
     header.pack_end(&send);
     header.pack_start(&attach);
@@ -191,6 +191,7 @@ pub fn open(parent: &impl IsA<gtk::Window>, accounts: &[Account], kind: Kind, so
     let accounts = accounts.to_vec();
     let focus = if to_list.is_empty() { to_entry.clone().upcast::<gtk::Widget>() } else { text.clone().upcast() };
     let compose_window = window.clone();
+    let send_button = send.clone();
     send.connect_clicked(move |button| {
         let buffer = text.buffer();
         let body_text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
@@ -248,6 +249,22 @@ pub fn open(parent: &impl IsA<gtk::Window>, accounts: &[Account], kind: Kind, so
             }
         });
     });
+    // Ctrl+Entrée or Ctrl+Maj+D sends, from any field.
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let sender = send_button.clone();
+    keys.connect_key_pressed(move |_, key, _, state| {
+        let control = state.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+        let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        if control && (matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter) || (shift && matches!(key, gtk::gdk::Key::d | gtk::gdk::Key::D))) {
+            if sender.is_sensitive() {
+                sender.emit_clicked();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    compose_window.add_controller(keys);
     compose_window.present();
     focus.grab_focus();
 }
