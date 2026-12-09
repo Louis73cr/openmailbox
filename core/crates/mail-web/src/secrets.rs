@@ -214,6 +214,10 @@ impl Secrets {
         write_private(&self.dir.join("vault.json"), self.vault.header().to_json().as_bytes()).map_err(|e| e.to_string())
     }
 
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.map.iter().map(|(id, secret)| (id.as_str(), secret.as_str()))
+    }
+
     pub fn get(&self, id: &str) -> Option<&str> {
         self.map.get(id).map(|secret| secret.as_str())
     }

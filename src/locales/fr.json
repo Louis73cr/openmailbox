@@ -202,7 +202,9 @@
     "unsubscribe": "Se désabonner",
     "unsubscribeMessage": "L'expéditeur de la liste est prié de ne plus envoyer ces messages.",
     "unsubscribeTitle": "Se désabonner de cette liste ?",
-    "unsubscribed": "Désabonné de cette liste."
+    "unsubscribed": "Désabonné de cette liste.",
+    "inTrash": "Cette conversation est dans la corbeille.",
+    "restore": "Remettre dans la boîte de réception"
   },
   "search": {
     "allMailboxes": "Toutes les boîtes",

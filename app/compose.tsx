@@ -55,8 +55,11 @@ function FieldRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export default function ComposeScreen() {
-  const params = useLocalSearchParams<ComposeParams>();
+/** `params`/`onClose`: the desktop web compose window (src/navigation/ComposeWindow.web.tsx) instead of the route. */
+export default function ComposeScreen({ params: given, onClose }: { params?: ComposeParams; onClose?: () => void } = {}) {
+  const routeParams = useLocalSearchParams<ComposeParams>();
+  const params = given ?? routeParams;
+  const leave = onClose ?? goBack;
   const mode: ComposeMode = params.mode ?? 'new';
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -254,12 +257,12 @@ export default function ComposeScreen() {
 
   const close = () => {
     if (!dirty) {
-      goBack();
+      leave();
       return;
     }
     Alert.alert(t('compose.discardTitle'), undefined, [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: t('compose.discard'), style: 'destructive', onPress: goBack },
+      { text: t('compose.discard'), style: 'destructive', onPress: leave },
     ]);
   };
 
@@ -300,7 +303,7 @@ export default function ComposeScreen() {
         attachments: attachments.map(({ path, filename, mimeType }) => ({ path, filename, mimeType })),
         from: sender?.identity ? { name: sender.name, email: sender.email } : undefined,
       });
-      goBack();
+      leave();
       showToast({ label: t('compose.messageSent'), moves: [] });
     } catch (error) {
       setSending(false);
@@ -311,7 +314,7 @@ export default function ComposeScreen() {
   const title = t(composeTitleKey(mode));
   const formatBar = (
     <KeyboardFormatBar
-      visible={barShown}
+      visible={barShown || Platform.OS === 'web'}
       expanded={formatting}
       onToggle={toggleFormatting}
       state={editorState}

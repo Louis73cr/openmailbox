@@ -202,7 +202,9 @@
     "unsubscribe": "Unsubscribe",
     "unsubscribeMessage": "The list's sender is asked to stop sending these messages.",
     "unsubscribeTitle": "Unsubscribe from this list?",
-    "unsubscribed": "Unsubscribed from this list."
+    "unsubscribed": "Unsubscribed from this list.",
+    "inTrash": "This conversation is in the trash.",
+    "restore": "Move to Inbox"
   },
   "search": {
     "allMailboxes": "All Mailboxes",

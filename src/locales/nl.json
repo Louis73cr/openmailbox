@@ -202,7 +202,9 @@
     "unsubscribe": "Afmelden",
     "unsubscribeMessage": "De afzender van de lijst wordt gevraagd deze berichten niet meer te sturen.",
     "unsubscribeTitle": "Afmelden voor deze lijst?",
-    "unsubscribed": "Afgemeld voor deze lijst."
+    "unsubscribed": "Afgemeld voor deze lijst.",
+    "inTrash": "Dit gesprek staat in de prullenbak.",
+    "restore": "Naar inbox verplaatsen"
   },
   "search": {
     "allMailboxes": "Alle postbussen",

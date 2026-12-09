@@ -146,12 +146,18 @@ function AccountSection({ account, name, mailboxes, current }: { account: Accoun
 
   // Dragged list rows move to the folder (same account only, like the phone's move picker).
   const dropOn = (mailbox: Mailbox) => (keys: string[]) => {
+    // A special folder takes a mixed selection (All Inboxes): each thread goes to its own account's one.
+    const byRole = ROLE_DESTINATIONS.get(mailbox.role as MailboxRole);
     const threads = getPaneThreads().filter(
-      (thread) => keys.includes(thread.key) && thread.accountId === mailbox.accountId && thread.mailboxId !== mailbox.id,
+      (thread) =>
+        keys.includes(thread.key) &&
+        (byRole ? true : thread.accountId === mailbox.accountId) &&
+        thread.mailboxId !== mailbox.id,
     );
     if (threads.length === 0) return;
     const open = useDesk.getState().open?.key;
-    moveWithUndo(threads, new Destination.Mailbox({ mailboxId: mailbox.id }), t('undo.moved', { mailbox: mailboxName(mailbox, t) })).catch(
+    const destination = byRole ? byRole() : new Destination.Mailbox({ mailboxId: mailbox.id });
+    moveWithUndo(threads, destination, t('undo.moved', { mailbox: mailboxName(mailbox, t) })).catch(
       () => undefined,
     );
     useDesk.setState({ selected: [] });
@@ -201,6 +207,13 @@ function AccountSection({ account, name, mailboxes, current }: { account: Accoun
     </View>
   );
 }
+
+const ROLE_DESTINATIONS = new Map<MailboxRole, () => Destination>([
+  [MailboxRole.Inbox, () => new Destination.Inbox()],
+  [MailboxRole.Archive, () => new Destination.Archive()],
+  [MailboxRole.Junk, () => new Destination.Junk()],
+  [MailboxRole.Trash, () => new Destination.Trash()],
+]);
 
 /** Compact desktop sidebar of the split layout; the phone keeps the full mailboxes screen. */
 export function Sidebar({ current }: { current: string }) {

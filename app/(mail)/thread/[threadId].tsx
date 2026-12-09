@@ -6,7 +6,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Stack, useFocusEffect, useIsPreview, useRouter, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Ellipsis, Flag, FolderInput, Forward, Reply, ReplyAll, Trash2 } from 'lucide-react-native';
-import { Category, Keyword, type ThreadSummary } from '@openmailbox/mail-core';
+import { Category, Keyword, MailboxRole, type ThreadSummary } from '@openmailbox/mail-core';
 
 import { routeScreen, setThreadCommands, useInPane, usePaneParams, type ThreadCommand } from '@/navigation/pane';
 import { setThreadRead, type ThreadReference } from '@/core/actions';
@@ -21,7 +21,7 @@ import type { ComposeMode } from '@/features/composer/prefill';
 import { ThreadActionSheet } from '@/features/threads/components/ThreadActionSheet';
 import { THREAD_ACTION_PRESENTATION, type ThreadActionId } from '@/features/threads/threadActions';
 import { useThreadActions } from '@/features/threads/useThreadActions';
-import { ActionList, EmptyState, IconButton, ScreenHeader, Sheet, Typography, ViewContainer } from '@/ui/components';
+import { ActionList, Button, EmptyState, IconButton, ScreenHeader, Sheet, Typography, ViewContainer } from '@/ui/components';
 import { NATIVE_CHROME, translucentHeader } from '@/ui/nativeChrome';
 import { haptic } from '@/utils/haptics';
 import { goBack, openCompose } from '@/utils/navigation';
@@ -218,6 +218,15 @@ export function ThreadScreen() {
                 </Typography>
               ) : null}
             </View>
+            {mailbox?.role === MailboxRole.Trash && thread ? (
+              <View style={[styles.trashBanner, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                <Trash2 size={16} color={colors.textSecondary} />
+                <Typography variant="caption" color={colors.textSecondary} style={styles.flex}>
+                  {t('reader.inTrash')}
+                </Typography>
+                <Button title={t('reader.restore')} variant="link" onPress={() => onAction('moveToInbox', thread)} />
+              </View>
+            ) : null}
             {emails.map((email) => (
               <Fragment key={email.id}>
                 <View style={[styles.separator, { backgroundColor: colors.border }]} />
@@ -306,6 +315,17 @@ const styles = StyleSheet.create({
   paneContent: { borderTopLeftRadius: 0, borderTopRightRadius: 0 },
   titleBlock: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 14 },
   mailbox: { marginTop: 4, fontSize: 13 },
+  trashBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    paddingLeft: 12,
+    paddingRight: 4,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   separator: { height: StyleSheet.hairlineWidth, marginLeft: 16 },
   swipeButtons: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
   swipeButton: { alignItems: 'center', gap: 6, width: 66 },

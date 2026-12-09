@@ -202,7 +202,9 @@
     "unsubscribe": "Abmelden",
     "unsubscribeMessage": "Der Absender der Liste wird gebeten, diese Nachrichten nicht mehr zu senden.",
     "unsubscribeTitle": "Von dieser Liste abmelden?",
-    "unsubscribed": "Von dieser Liste abgemeldet."
+    "unsubscribed": "Von dieser Liste abgemeldet.",
+    "inTrash": "Diese Unterhaltung ist im Papierkorb.",
+    "restore": "In den Posteingang"
   },
   "search": {
     "allMailboxes": "Alle Postfächer",

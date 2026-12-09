@@ -58,8 +58,12 @@ impl UserCore {
     }
 
     fn unlock(&self, how: &mail_crypto::Unlock, reset_on_mismatch: bool) -> Result<(), String> {
-        let mut secrets = self.secrets.lock().unwrap();
-        *secrets = Some(secrets::Secrets::open(&self.dir, how, reset_on_mismatch, self.plaintext_secrets)?);
+        let opened = secrets::Secrets::open(&self.dir, how, reset_on_mismatch, self.plaintext_secrets)?;
+        // The server fetches and sends on its own (after a restart too): no client hands it the passwords.
+        for (id, secret) in opened.entries() {
+            self.core.unlock_account(id.to_owned(), secret.to_owned());
+        }
+        *self.secrets.lock().unwrap() = Some(opened);
         Ok(())
     }
 

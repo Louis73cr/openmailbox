@@ -19,11 +19,14 @@ export function goBack(): void {
   else router.replace('/');
 }
 
-/** Desktop web writes in its own window, like a desktop mail client; elsewhere the compose screen. */
+/** Desktop web writes in a window floating over the mailbox, like a webmail; elsewhere the compose screen. */
 export function openCompose(params: Record<string, string> = {}): void {
-  if (Platform.OS === 'web' && window.innerWidth >= SPLIT_MIN_WIDTH) {
-    const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value)).toString();
-    if (window.open(`${webBase()}/compose${query ? `?${query}` : ''}`, '_blank', 'popup,width=780,height=760')) return;
+  // A message window (opened by double click) has no mailbox behind it: the compose route there.
+  if (Platform.OS === 'web' && window.innerWidth >= SPLIT_MIN_WIDTH && !window.opener) {
+    // Required here, not imported: the window pulls in the compose screen, which imports this file.
+    const { openComposeWindow } = require('@/navigation/ComposeWindow') as typeof import('@/navigation/ComposeWindow');
+    openComposeWindow(params);
+    return;
   }
   router.push({ pathname: '/compose', params });
 }

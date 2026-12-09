@@ -202,7 +202,9 @@
     "unsubscribe": "Darse de baja",
     "unsubscribeMessage": "Se pide al remitente de la lista que deje de enviar estos mensajes.",
     "unsubscribeTitle": "¿Darse de baja de esta lista?",
-    "unsubscribed": "Te has dado de baja de esta lista."
+    "unsubscribed": "Te has dado de baja de esta lista.",
+    "inTrash": "Esta conversación está en la papelera.",
+    "restore": "Mover a la bandeja de entrada"
   },
   "search": {
     "allMailboxes": "Todos los buzones",

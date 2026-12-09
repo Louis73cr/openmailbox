@@ -202,7 +202,9 @@
     "unsubscribe": "Cancelar subscrição",
     "unsubscribeMessage": "O remetente da lista é solicitado a deixar de enviar estas mensagens.",
     "unsubscribeTitle": "Cancelar a subscrição desta lista?",
-    "unsubscribed": "Subscrição desta lista cancelada."
+    "unsubscribed": "Subscrição desta lista cancelada.",
+    "inTrash": "Esta conversa está no lixo.",
+    "restore": "Mover para a caixa de entrada"
   },
   "search": {
     "allMailboxes": "Todas as caixas",

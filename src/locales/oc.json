@@ -202,7 +202,9 @@
     "unsubscribe": "Se desabonar",
     "unsubscribeMessage": "Lo mandaire de la lista es pregat de pas pus mandar aqueles messatges.",
     "unsubscribeTitle": "Se desabonar d'aquesta lista ?",
-    "unsubscribed": "Desabonat d'aquesta lista."
+    "unsubscribed": "Desabonat d'aquesta lista.",
+    "inTrash": "Aquesta conversacion es dins la escobilhièra.",
+    "restore": "Tornar a la bóstia de recepcion"
   },
   "search": {
     "allMailboxes": "Totas las bóstias",

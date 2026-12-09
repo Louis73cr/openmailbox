@@ -6,7 +6,8 @@ import { AppWindow } from 'lucide-react-native';
 import type { ThreadSummary } from '@openmailbox/mail-core';
 
 import { showMenu } from '@/navigation/ContextMenu';
-import { contextMenuProps, DRAG_TYPE, openThreadWindow, selectedThreads, selectThread, useDesk, useDomEvents } from '@/navigation/desk';
+import { displayName } from '@/utils/addresses';
+import { contextMenuProps, DRAG_TYPE, openThreadWindow, selectedThreads, selectThread, setDragStack, useDesk, useDomEvents } from '@/navigation/desk';
 import { threadMenu } from '@/navigation/Toolbar';
 
 import { THREAD_ACTION_PRESENTATION, type ThreadActionId } from '../threadActions';
@@ -42,6 +43,13 @@ function DeskThreadRowImpl({ thread, accountAccent, actionsFor, onOpen, onAction
         const { selected } = useDesk.getState();
         const keys = selected.includes(thread.key) ? selected : [thread.key];
         event.dataTransfer?.setData(DRAG_TYPE, JSON.stringify(keys));
+        // The grabbed thread on top, then the rest of the selection in list order.
+        const dragged = [thread, ...(keys.length > 1 ? selectedThreads().filter((other) => other.key !== thread.key) : [])];
+        const card = (summary: ThreadSummary) => ({
+          title: displayName(summary.latest.from[0]) || t('threads.unknownSender'),
+          subtitle: summary.latest.subject || t('reader.noSubject'),
+        });
+        setDragStack(event, dragged.slice(0, 4).map(card), keys.length, colors);
         if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
       },
       dblclick: () => openThreadWindow(thread),

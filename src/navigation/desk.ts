@@ -40,6 +40,39 @@ export function selectThread(thread: ThreadSummary, mode: 'single' | 'toggle' | 
 
 export const DRAG_TYPE = 'application/x-openmailbox-threads';
 
+const TILTS = [0, -4, 3, -2];
+
+/**
+ * What follows the pointer when mail is dragged: the first four cards stacked at slight angles,
+ * with the count on top. The browser takes a picture of it at drag start, so it can go at once.
+ */
+export function setDragStack(event: DragEvent, cards: { title: string; subtitle: string }[], total: number, colors: { background: string; text: string; textSecondary: string; border: string; primary: string }) {
+  if (!event.dataTransfer) return;
+  const stack = document.createElement('div');
+  stack.style.cssText = 'position:fixed;top:-1000px;left:-1000px;width:300px;height:96px;font:13px system-ui,-apple-system,sans-serif;pointer-events:none';
+  cards.slice(0, 4).reverse().forEach((card, reversed, shown) => {
+    const index = shown.length - 1 - reversed;
+    const element = document.createElement('div');
+    element.style.cssText = `position:absolute;left:14px;top:18px;width:260px;padding:8px 12px;border-radius:10px;box-sizing:border-box;background:${colors.background};border:1px solid ${colors.border};box-shadow:0 4px 14px rgba(0,0,0,.18);transform:rotate(${TILTS[index]}deg) translate(${index * 3}px,${index * 3}px)`;
+    for (const [text, color, weight] of [[card.title, colors.text, 600], [card.subtitle, colors.textSecondary, 400]] as const) {
+      const line = document.createElement('div');
+      line.textContent = text;
+      line.style.cssText = `color:${color};font-weight:${weight};white-space:nowrap;overflow:hidden;text-overflow:ellipsis`;
+      element.appendChild(line);
+    }
+    stack.appendChild(element);
+  });
+  if (total > 1) {
+    const badge = document.createElement('div');
+    badge.textContent = String(total);
+    badge.style.cssText = `position:absolute;left:258px;top:4px;min-width:24px;height:24px;padding:0 7px;box-sizing:border-box;border-radius:12px;background:${colors.primary};color:#fff;font-weight:700;line-height:24px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.25)`;
+    stack.appendChild(badge);
+  }
+  document.body.appendChild(stack);
+  event.dataTransfer.setDragImage(stack, 30, 30);
+  setTimeout(() => stack.remove(), 0);
+}
+
 /** react-native-web refs are DOM nodes: listen to events it doesn't forward (drag and drop, double click). */
 export function useDomEvents(ref: RefObject<View | null>, events: Record<string, (event: any) => void>, draggable = false) {
   useEffect(() => {

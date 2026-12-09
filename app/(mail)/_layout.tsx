@@ -6,6 +6,7 @@ import { Mail } from 'lucide-react-native';
 
 import { useMailboxes } from '@/core/hooks';
 import { UNIFIED_SCOPE } from '@/core/queryClient';
+import { ComposeWindow } from '@/navigation/ComposeWindow';
 import { ContextMenuHost, isMenuOpen } from '@/navigation/ContextMenu';
 import { selectThread, useDesk } from '@/navigation/desk';
 import { getPaneThreads, PaneContext, SplitHiddenContext, useSplitLayout, type PaneThread } from '@/navigation/pane';
@@ -229,6 +230,7 @@ function MailSplit() {
           </View>
         </View>
       </View>
+      <ComposeWindow />
       <ContextMenuHost />
     </View>
   );
