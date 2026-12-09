@@ -73,13 +73,26 @@ pub const SIGNED_OUT: &str = "Session expirée : reconnectez-vous au serveur";
 
 const KEYRING_ATTRS: [(&str, &str); 2] = [("application", "fr.croci.openmailbox"), ("kind", "oidc-refresh-token")];
 
-/// Runs a keyring future on its own thread and runtime: callers may already sit inside a runtime.
+/// Runs a keyring future on one runtime kept for the whole process, from a plain thread (callers
+/// may already sit inside a runtime). The D-Bus connection's tasks live on that runtime: a
+/// runtime per call left the next call waiting forever on a connection whose runtime was gone,
+/// which lost rotated refresh tokens and froze every request behind the token lock. 5 s at most.
 pub(crate) fn keyring<T: Send>(f: impl std::future::Future<Output = oo7::Result<T>> + Send) -> Option<T> {
+    static RUNTIME: std::sync::LazyLock<Option<tokio::runtime::Runtime>> = std::sync::LazyLock::new(|| {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_name("keyring").enable_all().build().ok()
+    });
+    let runtime = RUNTIME.as_ref()?;
     std::thread::scope(|s| {
-        s.spawn(|| tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?.block_on(f).ok())
-            .join()
-            .ok()
-            .flatten()
+        s.spawn(|| match runtime.block_on(async { tokio::time::timeout(Duration::from_secs(5), f).await }) {
+            Ok(result) => result.ok(),
+            Err(_) => {
+                eprintln!("keyring: no answer after 5 s");
+                None
+            }
+        })
+        .join()
+        .ok()
+        .flatten()
     })
 }
 
@@ -286,12 +299,18 @@ impl Client {
         };
         let mut tokens = tokens.lock().unwrap();
         if force_refresh || tokens.expires < Instant::now() + Duration::from_secs(30) {
-            let refresh = tokens.refresh.clone().ok_or(SIGNED_OUT)?;
+            let refresh = tokens.refresh.clone().ok_or_else(|| {
+                eprintln!("no refresh token (keyring unreadable or never saved)");
+                SIGNED_OUT
+            })?;
             let fresh = token_request(
                 token_endpoint,
                 &[("grant_type", "refresh_token"), ("refresh_token", &*refresh), ("client_id", client_id)],
             )
-            .map_err(|_| SIGNED_OUT.to_owned())?;
+            .map_err(|error| {
+                eprintln!("token refresh failed: {error}");
+                SIGNED_OUT.to_owned()
+            })?;
             if fresh.refresh.is_some() && fresh.refresh != tokens.refresh {
                 let mut settings = Settings::load().unwrap_or_default();
                 settings.refresh_token = fresh.refresh.as_deref().cloned();
@@ -312,6 +331,7 @@ impl Client {
             response = send(name, &value).map_err(|e| e.to_string())?;
         }
         if response.status() == 401 && self.is_remote() {
+            eprintln!("server refused the session: {}", read_error(response));
             return Err(SIGNED_OUT.into());
         }
         Ok(response)
