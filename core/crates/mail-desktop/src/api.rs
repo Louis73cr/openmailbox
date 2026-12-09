@@ -571,12 +571,7 @@ fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, String> 
             (_, _, Some(error)) => Err(format!("connexion refusée : {error}")),
             _ => Err("réponse de connexion invalide".into()),
         };
-        let page = if result.is_ok() {
-            "Connexion réussie, vous pouvez fermer cet onglet et revenir à Open Mailbox."
-        } else {
-            "La connexion a échoué, revenez à Open Mailbox."
-        };
-        let html = format!("<!doctype html><meta charset=utf-8><title>Open Mailbox</title><p style=\"font:16px sans-serif;margin:3em\">{page}</p>");
+        let html = callback_page(result.is_ok());
         let _ = write!(
             stream,
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
@@ -584,6 +579,24 @@ fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, String> 
         );
         return result;
     }
+}
+
+/// What the browser shows once back from the sign-in: the web app's look (src/theme.ts).
+fn callback_page(ok: bool) -> String {
+    let (color, mark, title, text) = if ok {
+        ("#34c759", "M15 25l7 7 13-15", "Connexion réussie", "Vous pouvez fermer cet onglet et revenir à Open Mailbox.")
+    } else {
+        ("#d32f2f", "M17 17l16 16M33 17L17 33", "La connexion a échoué", "Revenez à Open Mailbox pour réessayer.")
+    };
+    format!(
+        "<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Open Mailbox — {title}</title>\
+         <style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f2f7;color:#1a1a1a;font:15px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif}}\
+         main{{background:#fff;border-radius:18px;padding:40px 36px;max-width:360px;text-align:center;box-shadow:0 8px 32px #0000001a}}\
+         svg{{display:block;margin:0 auto 18px}}h1{{font-size:22px;margin:0 0 8px}}p{{margin:0;color:#555}}.brand{{margin-top:26px;font-size:13px;color:#888}}\
+         @media(prefers-color-scheme:dark){{body{{background:#000;color:#f1f1f1}}main{{background:#1c1c1e}}p{{color:#aaa}}}}</style>\
+         <main><svg width=64 height=64 viewBox=\"0 0 50 50\"><circle cx=25 cy=25 r=24 fill=\"{color}\"/><path d=\"{mark}\" fill=none stroke=#fff stroke-width=4.5 stroke-linecap=round stroke-linejoin=round/></svg>\
+         <h1>{title}</h1><p>{text}</p><p class=brand>Open Mailbox</p></main>"
+    )
 }
 
 /// `filename*=UTF-8''name%20x.pdf` as sent by mail-web.
