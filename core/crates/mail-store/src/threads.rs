@@ -825,4 +825,42 @@ mod tests {
         }
         assert_eq!(seen, ["Subject 1", "Subject 2", "Subject 3"]);
     }
+
+    #[test]
+    fn a_local_message_keeps_its_source_body_and_pop3_id() {
+        let (store, _directory, inbox, _) = setup();
+        let body = RenderedBody {
+            html: None,
+            text: "findme in the body".into(),
+            has_remote_content: false,
+            attachments: vec![],
+            unsubscribe: None,
+        };
+        let first = message(0, "a@x", &[], 1_000, false);
+        let id = store
+            .insert_local_message("alice", inbox, &first, b"raw a", Some(&body), Some("u1"))
+            .unwrap();
+        store
+            .insert_local_message(
+                "alice",
+                inbox,
+                &message(0, "b@x", &[], 2_000, true),
+                b"raw b",
+                None,
+                Some("u2"),
+            )
+            .unwrap();
+
+        assert_eq!(store.raw(id).unwrap().unwrap(), b"raw a");
+        assert_eq!(store.body(id).unwrap().unwrap().text, "findme in the body");
+        assert_eq!(store.search("findme", 10, &[]).unwrap().len(), 1);
+        let mut uids = store.local_uids(inbox).unwrap();
+        uids.sort();
+        assert_eq!(uids, [1, 2]);
+        let mailbox = store.mailbox(inbox).unwrap();
+        assert_eq!((mailbox.total_count, mailbox.unread_count), (2, 1));
+        assert_eq!(store.pop3_seen("alice").unwrap().len(), 2);
+        store.forget_pop3_seen("alice", &["u1"]).unwrap();
+        assert_eq!(store.pop3_seen("alice").unwrap(), ["u2".to_string()].into());
+    }
 }

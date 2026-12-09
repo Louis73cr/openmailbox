@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local GreenMail server (IMAPS 3993, SMTPS 3465) for development and integration tests.
+# Local GreenMail server (IMAPS 3993, POP3S 3995, SMTPS 3465) for development and integration tests.
 #
 #   mail-server.sh start [--messages N]   start the server and seed the mailboxes
 #   mail-server.sh seed [--messages N]    replace the seeded content of a running server
@@ -11,7 +11,7 @@
 #
 # The certificate is signed by a local CA kept in tools/mail-server/.certificates.
 # Builds made with `tools/build-core.sh <platform> --test-ca` trust that CA.
-# Accounts: alice@example.com and bob@example.com, password "secret".
+# Accounts: alice@example.com, bob@example.com and carol@example.com (POP3 tests), password "secret".
 set -euo pipefail
 
 directory="$(cd "$(dirname "$0")" && pwd)"

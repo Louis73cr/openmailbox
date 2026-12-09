@@ -7,6 +7,7 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
 struct KnownProvider {
     domains: &'static [&'static str],
     imap: (&'static str, u16, Security),
+    pop3: Option<(&'static str, u16, Security)>,
     smtp: (&'static str, u16, Security),
 }
 
@@ -14,6 +15,7 @@ const KNOWN_PROVIDERS: &[KnownProvider] = &[
     KnownProvider {
         domains: &["gmail.com", "googlemail.com"],
         imap: ("imap.gmail.com", 993, Security::Tls),
+        pop3: Some(("pop.gmail.com", 995, Security::Tls)),
         smtp: ("smtp.gmail.com", 465, Security::Tls),
     },
     KnownProvider {
@@ -26,21 +28,25 @@ const KNOWN_PROVIDERS: &[KnownProvider] = &[
             "msn.com",
         ],
         imap: ("outlook.office365.com", 993, Security::Tls),
+        pop3: Some(("outlook.office365.com", 995, Security::Tls)),
         smtp: ("smtp-mail.outlook.com", 587, Security::StartTls),
     },
     KnownProvider {
         domains: &["icloud.com", "me.com", "mac.com"],
         imap: ("imap.mail.me.com", 993, Security::Tls),
+        pop3: None,
         smtp: ("smtp.mail.me.com", 587, Security::StartTls),
     },
     KnownProvider {
         domains: &["yahoo.com", "yahoo.fr", "ymail.com"],
         imap: ("imap.mail.yahoo.com", 993, Security::Tls),
+        pop3: Some(("pop.mail.yahoo.com", 995, Security::Tls)),
         smtp: ("smtp.mail.yahoo.com", 465, Security::Tls),
     },
     KnownProvider {
         domains: &["fastmail.com", "fastmail.fm"],
         imap: ("imap.fastmail.com", 993, Security::Tls),
+        pop3: Some(("pop.fastmail.com", 995, Security::Tls)),
         smtp: ("smtp.fastmail.com", 465, Security::Tls),
     },
 ];
@@ -66,6 +72,7 @@ pub async fn discover(email: &str) -> Result<ServerConfig> {
     {
         return Ok(ServerConfig {
             imap: endpoint(provider.imap),
+            pop3: provider.pop3.map(endpoint),
             smtp: endpoint(provider.smtp),
             username: email.to_owned(),
         });
@@ -91,6 +98,11 @@ pub async fn discover(email: &str) -> Result<ServerConfig> {
             port: 993,
             security: Security::Tls,
         },
+        pop3: Some(ServerEndpoint {
+            host: format!("pop.{domain}"),
+            port: 995,
+            security: Security::Tls,
+        }),
         smtp: ServerEndpoint {
             host: format!("smtp.{domain}"),
             port: 465,
@@ -144,6 +156,7 @@ fn parse_autoconfig(
             .min_by_key(|(endpoint, _)| endpoint.security != Security::Tls)
     };
     let (imap, username_template) = server("incomingServer", "imap")?;
+    let pop3 = server("incomingServer", "pop3").map(|(endpoint, _)| endpoint);
     let (smtp, _) = server("outgoingServer", "smtp")?;
     let username = username_template
         .replace("%EMAILADDRESS%", email)
@@ -151,6 +164,7 @@ fn parse_autoconfig(
         .replace("%EMAILDOMAIN%", domain);
     Some(ServerConfig {
         imap,
+        pop3,
         smtp,
         username,
     })
@@ -171,6 +185,7 @@ mod tests {
         </emailProvider></clientConfig>"#;
         let config = parse_autoconfig(xml, "jane@example.org", "jane", "example.org").unwrap();
         assert_eq!(config.imap.port, 993);
+        assert_eq!(config.pop3.unwrap().host, "pop.example.org");
         assert_eq!(
             config.smtp,
             ServerEndpoint {

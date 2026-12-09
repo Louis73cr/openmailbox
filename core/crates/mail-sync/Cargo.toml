@@ -5,13 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-ca = ["proto-imap/test-ca", "proto-smtp/test-ca"]
+test-ca = ["proto-imap/test-ca", "proto-pop3/test-ca", "proto-smtp/test-ca"]
 
 [dependencies]
 mail-model.workspace = true
 mail-store.workspace = true
 mail-mime.workspace = true
 proto-imap.workspace = true
+proto-pop3.workspace = true
 proto-smtp.workspace = true
 mail-auth.workspace = true
 serde.workspace = true
@@ -25,6 +26,7 @@ percent-encoding.workspace = true
 [dev-dependencies]
 mail-mime = { workspace = true }
 proto-imap = { workspace = true }
+proto-pop3 = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
 

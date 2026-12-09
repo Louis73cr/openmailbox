@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use mail_model::{Address, EmailSummary, Error, Result};
 use rusqlite::{Connection, Row, Transaction};
+use zeroize::Zeroize;
 
 pub use emails::{MessageLocation, ReplyContext};
 pub use mailboxes::MailboxSyncState;
@@ -27,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0008_store_settings.sql"),
     include_str!("migrations/0009_stored_signals.sql"),
     include_str!("migrations/0010_render_html_again.sql"),
+    include_str!("migrations/0011_pop3.sql"),
 ];
 
 pub struct Store {
@@ -36,9 +38,18 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
-        let writer = open_connection(path)?;
+        Store::open_with_key(path, None)
+    }
+
+    /// `key` is the raw 32-byte SQLCipher key; `None` keeps the database in plaintext.
+    /// A plaintext database opened with a key is first converted (see `encrypt_in_place`).
+    pub fn open_with_key(path: &Path, key: Option<&[u8; 32]>) -> Result<Store> {
+        if let Some(key) = key {
+            encrypt_in_place(path, key)?;
+        }
+        let writer = open_connection(path, key)?;
         migrate(&writer)?;
-        let reader = open_connection(path)?;
+        let reader = open_connection(path, key)?;
         Ok(Store {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
@@ -63,8 +74,26 @@ impl Store {
     }
 }
 
-fn open_connection(path: &Path) -> Result<Connection> {
+/// `PRAGMA key` with raw key bytes (Connection::key only exists from rusqlite 0.43).
+/// The statement text holds the key, so it is wiped afterwards.
+fn apply_key(connection: &Connection, schema: &str, key: &[u8; 32]) -> rusqlite::Result<()> {
+    let mut hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut statement = format!("PRAGMA {schema}key = \"x'{hex}'\"");
+    hex.zeroize();
+    let result = connection.execute_batch(&statement);
+    statement.zeroize();
+    result
+}
+
+fn open_connection(path: &Path, key: Option<&[u8; 32]>) -> Result<Connection> {
     let connection = Connection::open(path).storage()?;
+    if let Some(key) = key {
+        apply_key(&connection, "", key).storage()?;
+        // The key is only checked on first read: fail here with a clear error on a wrong key.
+        connection
+            .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
+            .map_err(|_| Error::Storage("cannot open the database with this key".into()))?;
+    }
     connection
         .execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -75,6 +104,110 @@ fn open_connection(path: &Path) -> Result<Connection> {
         )
         .storage()?;
     Ok(connection)
+}
+
+/// Plaintext database + key -> encrypted copy next to it, verified, then atomically renamed over
+/// the original. The plaintext file is untouched until the encrypted copy has been reopened.
+fn encrypt_in_place(path: &Path, key: &[u8; 32]) -> Result<()> {
+    convert_in_place(path, None, Some(key))
+}
+
+/// The reverse of `encrypt_in_place`, for turning local encryption off: same verify-then-swap.
+/// A database that is already plaintext is left as is; a wrong key is an error.
+pub fn decrypt_in_place(path: &Path, key: &[u8; 32]) -> Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    convert_in_place(path, Some(key), None)
+}
+
+/// Copies the database from `from` (key or plaintext) to `to` with `sqlcipher_export`, checks the
+/// copy, then renames it over the original.
+fn convert_in_place(path: &Path, from: Option<&[u8; 32]>, to: Option<&[u8; 32]>) -> Result<()> {
+    let source = Connection::open(path).storage()?;
+    if let Some(key) = from {
+        apply_key(&source, "", key).storage()?;
+    }
+    // Already in the target format (read fails) or new (no tables): nothing to convert.
+    let tables: i64 =
+        match source.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0)) {
+            Ok(tables) => tables,
+            Err(_) if from.is_some() => {
+                drop(source);
+                // Plaintext already (an earlier run finished), or the key is wrong.
+                return open_connection(path, None)
+                    .and_then(|plain| {
+                        plain
+                            .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
+                            .storage()
+                    })
+                    .map_err(|_| Error::Storage("cannot open the database with this key".into()));
+            }
+            Err(_) => return Ok(()),
+        };
+    if tables == 0 {
+        return Ok(());
+    }
+    let temporary = sidecar(path, ".converting");
+    remove_database_files(&temporary);
+
+    let version: i64 = source
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .storage()?;
+    source
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .storage()?;
+    let exported = (|| -> rusqlite::Result<()> {
+        source.execute(
+            "ATTACH DATABASE ?1 AS target KEY ''",
+            [temporary.to_string_lossy().as_ref()],
+        )?;
+        if let Some(key) = to {
+            apply_key(&source, "target.", key)?;
+        }
+        source.query_row("SELECT sqlcipher_export('target')", [], |_| Ok(()))?;
+        source.pragma_update(Some("target".into()), "user_version", version)?;
+        source.execute_batch("DETACH DATABASE target")
+    })();
+    drop(source);
+    let verified = exported.storage().and_then(|()| {
+        let copy = open_connection(&temporary, to)?;
+        let copy_version: i64 = copy
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .storage()?;
+        let check: String = copy
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))
+            .storage()?;
+        let copy_tables: i64 = copy
+            .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
+            .storage()?;
+        if copy_version != version || check != "ok" || copy_tables != tables {
+            return Err(Error::Storage("converted copy failed verification".into()));
+        }
+        Ok(())
+    });
+    if let Err(error) = verified {
+        remove_database_files(&temporary);
+        return Err(error);
+    }
+    // A leftover WAL in the old format must not be replayed onto the new file.
+    let _ = std::fs::remove_file(sidecar(path, "-wal"));
+    let _ = std::fs::remove_file(sidecar(path, "-shm"));
+    let _ = std::fs::remove_file(sidecar(&temporary, "-wal"));
+    let _ = std::fs::remove_file(sidecar(&temporary, "-shm"));
+    std::fs::rename(&temporary, path).map_err(|error| Error::Storage(error.to_string()))
+}
+
+fn sidecar(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+fn remove_database_files(path: &Path) {
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(sidecar(path, suffix));
+    }
 }
 
 fn migrate(connection: &Connection) -> Result<()> {
@@ -196,6 +329,7 @@ pub(crate) mod test_support {
             username: id.into(),
             imap: endpoint.clone(),
             smtp: endpoint,
+            receiving: Default::default(),
             color: 0,
             created_at: 0,
         }
@@ -480,6 +614,67 @@ mod correspondent_migration_tests {
         assert_eq!(emails("ine"), vec!["ines@x.org"]);
         assert_eq!(emails("paul"), vec!["paul@x.org"]);
         assert!(emails("a@").is_empty());
+        std::fs::remove_dir_all(&directory).ok();
+    }
+}
+
+#[cfg(test)]
+mod encryption_tests {
+    use super::*;
+
+    const KEY: [u8; 32] = [7; 32];
+
+    #[test]
+    fn a_plaintext_database_is_encrypted_without_losing_anything() {
+        let directory =
+            std::env::temp_dir().join(format!("mail-store-encrypt-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("mail.db");
+        for suffix in ["", "-wal", "-shm", ".converting"] {
+            let _ = std::fs::remove_file(sidecar(&path, suffix));
+        }
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch(MIGRATIONS[0]).unwrap();
+            connection.pragma_update(None, "user_version", 1).unwrap();
+            connection
+                .execute_batch(
+                    r#"INSERT INTO account VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                       INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                       INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 'r@x');
+                       INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at)
+                         VALUES (7, 'a', 1, 'Facture de novembre', '[{"name":"Inès","email":"ines@x.org"}]', '[]', '[]', '[]', 1000);
+                       INSERT INTO email_mailbox VALUES (1, 7, 3);
+                       INSERT INTO email_fts (rowid, subject, participants, body) VALUES (7, 'Facture de novembre', 'Inès ines@x.org', NULL);"#,
+                )
+                .unwrap();
+        }
+        // Leave a stale temporary copy from a crashed attempt: it must be replaced.
+        std::fs::write(sidecar(&path, ".converting"), b"garbage").unwrap();
+
+        let store = Store::open_with_key(&path, Some(&KEY)).unwrap();
+        assert_eq!(store.search("facture", 10, &[]).unwrap()[0].email.id, 7);
+        drop(store);
+
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(!bytes.starts_with(b"SQLite format 3"));
+        assert!(!bytes.windows(7).any(|window| window == b"Facture"));
+        assert!(!sidecar(&path, ".converting").exists());
+
+        // Reopening with the key works; no key or a wrong key does not.
+        let store = Store::open_with_key(&path, Some(&KEY)).unwrap();
+        assert_eq!(store.search("ines", 10, &[]).unwrap().len(), 1);
+        drop(store);
+        assert!(Store::open(&path).is_err());
+        assert!(Store::open_with_key(&path, Some(&[8; 32])).is_err());
+
+        // Turning encryption off: a wrong key fails and changes nothing; the right one decrypts.
+        assert!(decrypt_in_place(&path, &[8; 32]).is_err());
+        decrypt_in_place(&path, &KEY).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"SQLite format 3"));
+        decrypt_in_place(&path, &KEY).unwrap();
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.search("facture", 10, &[]).unwrap()[0].email.id, 7);
         std::fs::remove_dir_all(&directory).ok();
     }
 }

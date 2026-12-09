@@ -68,6 +68,7 @@ async fn main() {
                         .unwrap_or(3994),
                 ),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )

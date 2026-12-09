@@ -1,12 +1,12 @@
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use mail_model::{
-    Account, CoreEvent, Error, FetchedMessage, Mailbox, MailboxRole, RenderedBody, Result,
-    SyncErrorKind, SyncStatus, now_millis,
+    Account, CoreEvent, Error, FetchedMessage, Mailbox, MailboxRole, Receiving, RemoteMailbox,
+    RenderedBody, Result, SyncErrorKind, SyncStatus, now_millis,
 };
 use mail_store::{MailboxSyncState, Store};
 use proto_imap::{ImapConnection, uid_set};
@@ -24,6 +24,15 @@ const MAILBOX_LIST_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 const FLAG_RESYNC_INTERVAL_MS: i64 = 5 * 60 * 1000;
 const ONE_DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const SYNC_WINDOW_MS: i64 = 30 * ONE_DAY_MS;
+
+/// Whole mailboxes rather than the last [`SYNC_WINDOW_MS`] (a server keeps everything; a phone
+/// fetches older mail on request).
+static FULL_HISTORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the whole process: every account then syncs its complete history.
+pub fn set_full_history(on: bool) {
+    FULL_HISTORY.store(on, Ordering::Relaxed);
+}
 const MAX_ACTIVE_MAILBOXES: usize = 5;
 
 pub enum Command {
@@ -329,6 +338,9 @@ impl Worker {
 
     async fn sync_once(&mut self, mailbox_ids: Option<Vec<i64>>, force: bool) -> Result<()> {
         self.drain_operations().await?;
+        if let Receiving::Pop3 { leave_on_server } = self.account.receiving {
+            return self.sync_pop3(leave_on_server).await;
+        }
         let stale_list = self
             .mailbox_list_refreshed_at
             .is_none_or(|at| at.elapsed() > MAILBOX_LIST_MAX_AGE);
@@ -357,6 +369,96 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    /// Downloads the messages not downloaded yet, then, unless they are left on the server,
+    /// deletes them there: a message is only marked for deletion once stored here, and the
+    /// server only deletes it when the session ends cleanly.
+    async fn sync_pop3(&mut self, leave_on_server: bool) -> Result<()> {
+        if self.mailbox_list_refreshed_at.is_none() {
+            self.store
+                .replace_mailboxes(&self.account.id, &pop3_mailboxes())?;
+            self.mailbox_list_refreshed_at = Some(Instant::now());
+            self.events.emit(CoreEvent::AccountsChanged);
+        }
+        let inbox = self
+            .store
+            .mailbox_by_role(&self.account.id, MailboxRole::Inbox)?
+            .ok_or(Error::NotFound)?;
+        let secret = self.secret()?;
+        let mut pop =
+            proto_pop3::connect(&self.account.imap, &self.account.username, &secret).await?;
+        let listed = pop.uidl().await?;
+        let sizes: HashMap<u32, u64> = pop.list().await?.into_iter().collect();
+        let mut seen = self.store.pop3_seen(&self.account.id)?;
+        let gone: Vec<&str> = seen
+            .iter()
+            .filter(|uidl| !listed.iter().any(|(_, listed)| listed == *uidl))
+            .map(String::as_str)
+            .collect();
+        self.store.forget_pop3_seen(&self.account.id, &gone)?;
+        for (number, uidl) in &listed {
+            if !seen.contains(uidl) {
+                // ponytail: a message over the limit stays on the server, never shown here.
+                if sizes
+                    .get(number)
+                    .is_some_and(|size| *size > proto_pop3::MAX_MESSAGE_BYTES)
+                {
+                    continue;
+                }
+                let raw = pop.retr(*number).await?;
+                self.beat();
+                self.store_local(inbox.id, &raw, false, Some(uidl))?;
+                seen.insert(uidl.clone());
+                self.events.mailboxes_changed([inbox.id]);
+            }
+            if !leave_on_server {
+                pop.dele(*number).await?;
+            }
+        }
+        pop.quit().await
+    }
+
+    /// Stores a message that exists only on this device.
+    fn store_local(
+        &self,
+        mailbox_id: i64,
+        raw: &[u8],
+        seen: bool,
+        uidl: Option<&str>,
+    ) -> Result<()> {
+        let split = raw
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map_or(raw.len(), |position| position + 4);
+        let message = FetchedMessage {
+            uid: 0,
+            flags: mail_model::Flags {
+                seen,
+                ..Default::default()
+            },
+            internal_date: None,
+            size: raw.len() as u32,
+            headers: mail_mime::parse_summary(&raw[..split], &raw[split..]),
+        };
+        let body = mail_mime::render(raw).ok();
+        self.store.insert_local_message(
+            &self.account.id,
+            mailbox_id,
+            &message,
+            raw,
+            body.as_ref(),
+            uidl,
+        )?;
+        Ok(())
+    }
+
+    fn secret(&self) -> Result<String> {
+        self.secret
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .ok_or(Error::Auth)
     }
 
     async fn refresh_mailbox_list(&mut self) -> Result<()> {
@@ -467,9 +569,13 @@ impl Worker {
             self.events.mailboxes_changed([mailbox.id]);
         }
         let state = self.store.mailbox_sync_state(mailbox.id)?;
-        let mut window_start = state
-            .sync_since
-            .unwrap_or_else(|| now_millis() - SYNC_WINDOW_MS);
+        let mut window_start = if FULL_HISTORY.load(Ordering::Relaxed) {
+            0
+        } else {
+            state
+                .sync_since
+                .unwrap_or_else(|| now_millis() - SYNC_WINDOW_MS)
+        };
         let flags_unchanged = match (condstore, status.highest_modseq) {
             (true, Some(modseq)) => state.highest_modseq == Some(modseq),
             _ => {
@@ -480,6 +586,8 @@ impl Worker {
             }
         };
         let unchanged = state.synced_at.is_some()
+            // A wider window (full history turned on) has older mail to fetch.
+            && state.sync_since == Some(window_start)
             && status.uid_next.is_some()
             && state.uidvalidity == status.uid_validity
             && state.uidnext == status.uid_next
@@ -607,6 +715,9 @@ impl Worker {
     }
 
     async fn fetch_raw(&mut self, email_id: i64) -> Result<Vec<u8>> {
+        if let Some(raw) = self.store.raw(email_id)? {
+            return Ok(raw);
+        }
         let (remote_name, uid) = self.store.fetch_location(email_id)?;
         self.with_imap(Some(&remote_name), async |connection| {
             connection.fetch_raw(uid).await
@@ -824,7 +935,7 @@ impl Worker {
                     raw.as_bytes(),
                 )
                 .await?;
-                if !self.account.is_gmail() {
+                if self.account.is_pop3() || !self.account.is_gmail() {
                     operations::enqueue(
                         &self.store,
                         &self.account.id,
@@ -840,6 +951,11 @@ impl Worker {
                 else {
                     return Ok(());
                 };
+                if self.account.is_pop3() {
+                    self.store_local(sent.id, raw.as_bytes(), true, None)?;
+                    self.events.mailboxes_changed([sent.id]);
+                    return Ok(());
+                }
                 self.with_imap(None, async |connection| {
                     connection.append(&sent.remote_name, raw.as_bytes()).await
                 })
@@ -849,6 +965,27 @@ impl Worker {
             }
         }
     }
+}
+
+/// The folders of a POP3 account, which exist only on this device.
+fn pop3_mailboxes() -> Vec<RemoteMailbox> {
+    [
+        ("INBOX", "Inbox", MailboxRole::Inbox),
+        ("Sent", "Sent", MailboxRole::Sent),
+        ("Drafts", "Drafts", MailboxRole::Drafts),
+        ("Archive", "Archive", MailboxRole::Archive),
+        ("Junk", "Junk", MailboxRole::Junk),
+        ("Trash", "Trash", MailboxRole::Trash),
+    ]
+    .into_iter()
+    .map(|(remote_name, name, role)| RemoteMailbox {
+        remote_name: remote_name.into(),
+        name: name.into(),
+        depth: 0,
+        role: Some(role),
+        selectable: true,
+    })
+    .collect()
 }
 
 fn fetched_message(summary: proto_imap::FetchedSummary) -> FetchedMessage {

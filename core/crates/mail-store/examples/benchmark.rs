@@ -63,6 +63,7 @@ fn account(id: &str) -> Account {
         username: id.into(),
         imap: endpoint.clone(),
         smtp: endpoint,
+        receiving: Default::default(),
         color: 0,
         created_at: 0,
     }

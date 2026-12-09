@@ -51,6 +51,11 @@ static TLS_CONNECTOR: LazyLock<TlsConnector> = LazyLock::new(|| {
     TlsConnector::from(Arc::new(config))
 });
 
+/// The TLS setup of every incoming-mail connection (POP3 uses it too).
+pub fn tls_connector() -> &'static TlsConnector {
+    &TLS_CONNECTOR
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Capabilities {
     pub condstore: bool,

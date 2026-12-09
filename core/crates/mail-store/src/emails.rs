@@ -55,46 +55,98 @@ impl Store {
         mailbox_id: i64,
         messages: &[FetchedMessage],
     ) -> Result<()> {
+        self.write(|transaction| insert_in(transaction, account_id, mailbox_id, messages).map(drop))
+    }
+
+    /// Stores a message that exists only on this device (downloaded with POP3, or the sent copy of
+    /// a POP3 account) with its source and body, under the next free uid of the mailbox. `uidl`
+    /// records the POP3 message as downloaded in the same transaction, so a message is never
+    /// deleted from the server before it is stored, nor stored twice.
+    pub fn insert_local_message(
+        &self,
+        account_id: &str,
+        mailbox_id: i64,
+        message: &FetchedMessage,
+        raw: &[u8],
+        body: Option<&RenderedBody>,
+        uidl: Option<&str>,
+    ) -> Result<i64> {
         self.write(|transaction| {
-            let mut touched_threads = HashSet::new();
-            let account_email: String = transaction
+            let uid: u32 = transaction
                 .query_row(
-                    "SELECT email FROM account WHERE id = ?1",
-                    [account_id],
+                    "SELECT coalesce(max(uid), 0) + 1 FROM email_mailbox WHERE mailbox_id = ?1",
+                    [mailbox_id],
                     |row| row.get(0),
                 )
                 .storage()?;
-            for message in messages {
-                let existing = find_by_message_id(transaction, account_id, message)?;
-                let (email_id, thread_id) = match existing {
-                    Some(found) => found,
-                    None => {
-                        let category = category_of(transaction, &account_email, &message.headers)?;
-                        let inserted =
-                            insert_email(transaction, account_id, mailbox_id, message, category)?;
-                        record_received(
-                            transaction,
-                            &account_email,
-                            &message.headers.from,
-                            message.internal_date.unwrap_or_default(),
-                        )?;
-                        inserted
-                    }
-                };
-                transaction
-                    .prepare_cached(
-                        "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, ?3)
-                         ON CONFLICT (mailbox_id, email_id) DO UPDATE SET uid = excluded.uid",
-                    )
-                    .storage()?
-                    .execute(params![mailbox_id, email_id, message.uid])
-                    .storage()?;
-                if existing.is_some() {
-                    apply_flags(transaction, email_id, message.flags)?;
-                }
-                touched_threads.insert(thread_id);
+            let message = FetchedMessage { uid, ..message.clone() };
+            let email_id = insert_in(transaction, account_id, mailbox_id, &[message])?[0];
+            transaction
+                .execute(
+                    "INSERT OR REPLACE INTO email_raw (email_id, raw) VALUES (?1, ?2)",
+                    params![email_id, raw],
+                )
+                .storage()?;
+            if let Some(body) = body {
+                save_body_in(transaction, email_id, body)?;
             }
-            refresh_threads(transaction, &touched_threads)
+            if let Some(uidl) = uidl {
+                transaction
+                    .execute(
+                        "INSERT OR IGNORE INTO pop3_seen (account_id, uidl) VALUES (?1, ?2)",
+                        params![account_id, uidl],
+                    )
+                    .storage()?;
+            }
+            transaction
+                .execute(
+                    "UPDATE mailbox SET
+                       total_count = (SELECT count(*) FROM email_mailbox WHERE mailbox_id = ?1),
+                       unread_count = (SELECT count(*) FROM email_mailbox em JOIN email e ON e.id = em.email_id
+                                       WHERE em.mailbox_id = ?1 AND NOT e.is_seen)
+                     WHERE id = ?1",
+                    [mailbox_id],
+                )
+                .storage()?;
+            Ok(email_id)
+        })
+    }
+
+    /// The stored source of a message that exists only on this device.
+    pub fn raw(&self, email_id: i64) -> Result<Option<Vec<u8>>> {
+        self.read()
+            .query_row(
+                "SELECT raw FROM email_raw WHERE email_id = ?1",
+                [email_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .storage()
+    }
+
+    /// The POP3 unique ids already downloaded for the account.
+    pub fn pop3_seen(&self, account_id: &str) -> Result<HashSet<String>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached("SELECT uidl FROM pop3_seen WHERE account_id = ?1")
+            .storage()?;
+        statement
+            .query_map([account_id], |row| row.get(0))
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
+    }
+
+    /// Forgets the downloaded POP3 ids the server no longer lists.
+    pub fn forget_pop3_seen(&self, account_id: &str, uidls: &[&str]) -> Result<()> {
+        self.write(|transaction| {
+            let mut statement = transaction
+                .prepare_cached("DELETE FROM pop3_seen WHERE account_id = ?1 AND uidl = ?2")
+                .storage()?;
+            for uidl in uidls {
+                statement.execute(params![account_id, uidl]).storage()?;
+            }
+            Ok(())
         })
     }
 
@@ -403,48 +455,7 @@ impl Store {
     }
 
     pub fn save_body(&self, email_id: i64, body: &RenderedBody) -> Result<()> {
-        self.write(|transaction| {
-            transaction
-                .execute(
-                    "INSERT OR REPLACE INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![
-                        email_id,
-                        body.html,
-                        body.text,
-                        serde_json::to_string(&body.attachments).unwrap_or_else(|_| "[]".into()),
-                        body.has_remote_content,
-                        body.unsubscribe
-                            .as_ref()
-                            .and_then(|unsubscribe| serde_json::to_string(unsubscribe).ok()),
-                    ],
-                )
-                .storage()?;
-            transaction.execute("UPDATE email SET body_state = 2 WHERE id = ?1", [email_id]).storage()?;
-            let indexed_body: String = body.text.chars().take(INDEXED_BODY_LIMIT).collect();
-            transaction
-                .execute(
-                    "DELETE FROM email_fts WHERE rowid = (SELECT search_key FROM email WHERE id = ?1)",
-                    [email_id],
-                )
-                .storage()?;
-            let subject: Option<String> = transaction
-                .query_row("SELECT subject FROM email WHERE id = ?1", [email_id], |row| row.get(0))
-                .storage()?;
-            transaction
-                .execute(
-                    "INSERT INTO email_fts (rowid, subject, participants, body)
-                     SELECT search_key, ?2, ?3, ?4 FROM email WHERE id = ?1",
-                    params![
-                        email_id,
-                        subject.as_deref().map(searchable),
-                        searchable(&participants_of_email(transaction, email_id)?),
-                        searchable(&indexed_body)
-                    ],
-                )
-                .storage()?;
-            Ok(())
-        })
+        self.write(|transaction| save_body_in(transaction, email_id, body))
     }
 
     /// Messages matching `query`, newest first, in `mailbox_ids` or in every mailbox when it is
@@ -484,6 +495,106 @@ impl Store {
             .collect::<rusqlite::Result<_>>()
             .storage()
     }
+}
+
+fn save_body_in(transaction: &Transaction, email_id: i64, body: &RenderedBody) -> Result<()> {
+    transaction
+        .execute(
+            "INSERT OR REPLACE INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                email_id,
+                body.html,
+                body.text,
+                serde_json::to_string(&body.attachments).unwrap_or_else(|_| "[]".into()),
+                body.has_remote_content,
+                body.unsubscribe
+                    .as_ref()
+                    .and_then(|unsubscribe| serde_json::to_string(unsubscribe).ok()),
+            ],
+        )
+        .storage()?;
+    transaction
+        .execute("UPDATE email SET body_state = 2 WHERE id = ?1", [email_id])
+        .storage()?;
+    let indexed_body: String = body.text.chars().take(INDEXED_BODY_LIMIT).collect();
+    transaction
+        .execute(
+            "DELETE FROM email_fts WHERE rowid = (SELECT search_key FROM email WHERE id = ?1)",
+            [email_id],
+        )
+        .storage()?;
+    let subject: Option<String> = transaction
+        .query_row(
+            "SELECT subject FROM email WHERE id = ?1",
+            [email_id],
+            |row| row.get(0),
+        )
+        .storage()?;
+    transaction
+        .execute(
+            "INSERT INTO email_fts (rowid, subject, participants, body)
+             SELECT search_key, ?2, ?3, ?4 FROM email WHERE id = ?1",
+            params![
+                email_id,
+                subject.as_deref().map(searchable),
+                searchable(&participants_of_email(transaction, email_id)?),
+                searchable(&indexed_body)
+            ],
+        )
+        .storage()?;
+    Ok(())
+}
+
+/// Inserts or links `messages` in the mailbox; returns their email ids.
+fn insert_in(
+    transaction: &Transaction,
+    account_id: &str,
+    mailbox_id: i64,
+    messages: &[FetchedMessage],
+) -> Result<Vec<i64>> {
+    let mut touched_threads = HashSet::new();
+    let mut email_ids = Vec::with_capacity(messages.len());
+    let account_email: String = transaction
+        .query_row(
+            "SELECT email FROM account WHERE id = ?1",
+            [account_id],
+            |row| row.get(0),
+        )
+        .storage()?;
+    for message in messages {
+        let existing = find_by_message_id(transaction, account_id, message)?;
+        let (email_id, thread_id) = match existing {
+            Some(found) => found,
+            None => {
+                let category = category_of(transaction, &account_email, &message.headers)?;
+                let inserted =
+                    insert_email(transaction, account_id, mailbox_id, message, category)?;
+                record_received(
+                    transaction,
+                    &account_email,
+                    &message.headers.from,
+                    message.internal_date.unwrap_or_default(),
+                )?;
+                inserted
+            }
+        };
+        transaction
+            .prepare_cached(
+                "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (mailbox_id, email_id) DO UPDATE SET uid = excluded.uid",
+            )
+            .storage()?
+            .execute(params![mailbox_id, email_id, message.uid])
+            .storage()?;
+        if existing.is_some() {
+            apply_flags(transaction, email_id, message.flags)?;
+        }
+        touched_threads.insert(thread_id);
+        email_ids.push(email_id);
+    }
+    refresh_threads(transaction, &touched_threads)?;
+    Ok(email_ids)
 }
 
 fn find_by_message_id(

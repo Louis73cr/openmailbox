@@ -154,6 +154,7 @@ async fn sends_syncs_reads_and_acts_on_a_real_server() {
                 username: "bob@example.com".into(),
                 imap: endpoint(3993),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )
@@ -255,6 +256,7 @@ async fn deleting_an_unopened_thread_removes_it_from_the_server() {
                 username: "bob@example.com".into(),
                 imap: endpoint(3993),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )
@@ -306,6 +308,7 @@ async fn moves_a_thread_out_of_the_trash_and_back_to_the_inbox() {
                 username: "bob@example.com".into(),
                 imap: endpoint(3993),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )
@@ -376,6 +379,7 @@ async fn a_thread_waiting_to_be_trashed_stays_out_of_the_inbox_when_it_syncs() {
                 username: "bob@example.com".into(),
                 imap: endpoint(3993),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )
@@ -423,6 +427,7 @@ async fn sends_an_attachment_that_arrives_intact() {
                 username: "bob@example.com".into(),
                 imap: endpoint(3993),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )
@@ -494,6 +499,7 @@ async fn unsubscribes_from_a_list_by_mail() {
                 username: "bob@example.com".into(),
                 imap: endpoint(3993),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )
@@ -531,6 +537,7 @@ async fn background_check_reports_new_mail() {
                 username: "bob@example.com".into(),
                 imap: endpoint(3993),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )
@@ -672,6 +679,7 @@ async fn classifies_mail_from_the_headers_the_server_sends() {
                 username: "bob@example.com".into(),
                 imap: endpoint(3993),
                 smtp: endpoint(3465),
+                receiving: Default::default(),
             },
             "secret".into(),
         )
@@ -700,4 +708,100 @@ async fn classifies_mail_from_the_headers_the_server_sends() {
         .map(|summary| summary.uid)
         .collect();
     connection.delete_messages(&appended).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires tools/mail-server/mail-server.sh and the test-ca feature"]
+async fn pop3_downloads_then_deletes_from_the_server_and_keeps_folders_local() {
+    let pop3 = endpoint(3995);
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let raw = format!(
+        "From: alice@example.com\r\nTo: carol@example.com\r\nSubject: POP {token}\r\n\
+         Message-ID: <{token}@example.com>\r\nContent-Type: text/plain\r\n\r\nHello Carol.\r\n..\r\n"
+    );
+    proto_smtp::send(
+        &endpoint(3465),
+        "alice@example.com",
+        "secret",
+        "alice@example.com",
+        &["carol@example.com".into()],
+        raw.as_bytes(),
+    )
+    .await
+    .unwrap();
+
+    let directory =
+        std::env::temp_dir().join(format!("openmailbox-greenmail-{}", uuid::Uuid::new_v4()));
+    let engine = Engine::open(&directory, tokio::runtime::Handle::current()).unwrap();
+    engine.set_event_sink(Arc::new(|_| {}));
+    engine.on_foreground();
+    let account = engine
+        .add_account(
+            AccountConfig {
+                email: "carol@example.com".into(),
+                display_name: "Carol".into(),
+                username: "carol@example.com".into(),
+                imap: pop3.clone(),
+                smtp: endpoint(3465),
+                receiving: mail_model::Receiving::Pop3 {
+                    leave_on_server: false,
+                },
+            },
+            "secret".into(),
+        )
+        .await
+        .unwrap();
+
+    let thread = eventually(&engine, || thread_with(&engine, &token)).await;
+    let email = engine
+        .thread_emails(thread.thread_id, Some(thread.mailbox_id))
+        .unwrap()
+        .remove(0);
+    let body = engine.body(email.id).await.unwrap();
+    assert!(
+        body.text.replace("\r\n", "\n").contains("Hello Carol.\n.."),
+        "{:?}",
+        body.text
+    );
+
+    let started = Instant::now();
+    loop {
+        let mut connection = proto_pop3::connect(&pop3, "carol@example.com", "secret")
+            .await
+            .unwrap();
+        let left = connection.uidl().await.unwrap();
+        connection.quit().await.unwrap();
+        if left.is_empty() {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "still on the server"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
+    let relocation = engine
+        .move_thread(
+            thread.mailbox_id,
+            thread.thread_id,
+            Destination::Archive,
+            Duration::ZERO,
+        )
+        .unwrap();
+    engine.sync_now(None);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let archive = relocation.target_mailbox_id.unwrap();
+    let archived = engine
+        .list_threads(
+            ThreadScope::Mailbox(archive),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(archived.threads.len(), 1, "the move stays local");
+    assert!(engine.search(&token, 10, &[]).unwrap().len() == 1);
+    engine.remove_account(&account.id).unwrap();
 }

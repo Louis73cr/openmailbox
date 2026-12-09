@@ -1,10 +1,10 @@
-use mail_model::{Account, Error, Result, Security, ServerEndpoint};
+use mail_model::{Account, Error, Receiving, Result, Security, ServerEndpoint};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{StorageResult, Store};
 
 const ACCOUNT_COLUMNS: &str = "id, email, display_name, username, imap_host, imap_port, imap_security, \
-     smtp_host, smtp_port, smtp_security, color, created_at";
+     smtp_host, smtp_port, smtp_security, color, created_at, incoming_protocol, leave_on_server";
 
 fn account_from_row(row: &Row) -> rusqlite::Result<Account> {
     Ok(Account {
@@ -24,6 +24,12 @@ fn account_from_row(row: &Row) -> rusqlite::Result<Account> {
         },
         color: row.get(10)?,
         created_at: row.get(11)?,
+        receiving: match row.get::<_, String>(12)?.as_str() {
+            "pop3" => Receiving::Pop3 {
+                leave_on_server: row.get(13)?,
+            },
+            _ => Receiving::Imap,
+        },
     })
 }
 
@@ -85,7 +91,7 @@ impl Store {
         self.write(|transaction| {
             transaction
                 .execute(
-                    &format!("INSERT INTO account ({ACCOUNT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"),
+                    &format!("INSERT INTO account ({ACCOUNT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
                     params![
                         account.id,
                         account.email,
@@ -99,6 +105,8 @@ impl Store {
                         account.smtp.security.as_str(),
                         account.color,
                         account.created_at,
+                        if account.is_pop3() { "pop3" } else { "imap" },
+                        matches!(account.receiving, Receiving::Pop3 { leave_on_server: true }),
                     ],
                 )
                 .storage()?;

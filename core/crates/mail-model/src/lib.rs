@@ -55,8 +55,21 @@ pub struct ServerEndpoint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     pub imap: ServerEndpoint,
+    /// The provider's POP3 server, when known.
+    pub pop3: Option<ServerEndpoint>,
     pub smtp: ServerEndpoint,
     pub username: String,
+}
+
+/// How an account receives mail. Either way its `imap` endpoint is the incoming server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Receiving {
+    /// Mail stays at the provider and folders, flags and moves are synced with it.
+    #[default]
+    Imap,
+    /// The inbox is downloaded; every other folder, flag and move exists only on this device.
+    /// Without `leave_on_server`, messages are deleted from the server once stored here.
+    Pop3 { leave_on_server: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +79,7 @@ pub struct AccountConfig {
     pub username: String,
     pub imap: ServerEndpoint,
     pub smtp: ServerEndpoint,
+    pub receiving: Receiving,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +90,7 @@ pub struct Account {
     pub username: String,
     pub imap: ServerEndpoint,
     pub smtp: ServerEndpoint,
+    pub receiving: Receiving,
     pub color: u32,
     pub created_at: i64,
 }
@@ -83,6 +98,10 @@ pub struct Account {
 impl Account {
     pub fn is_gmail(&self) -> bool {
         self.imap.host.ends_with("gmail.com") || self.imap.host.ends_with("googlemail.com")
+    }
+
+    pub fn is_pop3(&self) -> bool {
+        matches!(self.receiving, Receiving::Pop3 { .. })
     }
 }
 

@@ -1,0 +1,15 @@
+[package]
+name = "proto-pop3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-ca = ["proto-imap/test-ca"]
+
+[dependencies]
+mail-model.workspace = true
+proto-imap.workspace = true
+base64.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true

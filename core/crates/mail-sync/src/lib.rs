@@ -11,9 +11,9 @@ use std::time::Duration;
 use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
     Account, AccountConfig, Address, Category, CoreEvent, Draft, EmailSummary, Error, Keyword,
-    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutgoingAttachment, RenderedBody,
-    Result, SearchHit, ServerConfig, ThreadFilter, ThreadPage, ThreadScope, UnsubscribeOutcome,
-    now_millis,
+    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutgoingAttachment, Receiving,
+    RenderedBody, Result, SearchHit, ServerConfig, ServerEndpoint, ThreadFilter, ThreadPage,
+    ThreadScope, UnsubscribeOutcome, now_millis,
 };
 use mail_store::Store;
 use tokio::runtime::Handle;
@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 pub use events::EventSink;
+pub use worker::set_full_history;
 use events::Events;
 use operations::Operation;
 use worker::{Command, Heartbeat, Secret, Worker};
@@ -77,9 +78,18 @@ pub struct Engine {
 
 impl Engine {
     pub fn open(data_directory: &Path, runtime: Handle) -> Result<Arc<Engine>> {
+        Engine::open_with_key(data_directory, runtime, None)
+    }
+
+    /// `key`: raw 32-byte database key; `None` keeps the database in plaintext.
+    pub fn open_with_key(
+        data_directory: &Path,
+        runtime: Handle,
+        key: Option<&[u8; 32]>,
+    ) -> Result<Arc<Engine>> {
         std::fs::create_dir_all(data_directory)
             .map_err(|error| Error::Storage(error.to_string()))?;
-        let store = Arc::new(Store::open(&data_directory.join("mail.db"))?);
+        let store = Arc::new(Store::open_with_key(&data_directory.join("mail.db"), key)?);
         store.reset_in_flight_operations(None)?;
         let indexer = store.clone();
         runtime.spawn_blocking(move || {
@@ -187,8 +197,7 @@ impl Engine {
     }
 
     pub async fn add_account(&self, config: AccountConfig, secret: String) -> Result<Account> {
-        let connection = proto_imap::connect(&config.imap, &config.username, &secret).await?;
-        connection.logout().await;
+        check_incoming(config.receiving, &config.imap, &config.username, &secret).await?;
         proto_smtp::verify(&config.smtp, &config.username, &secret).await?;
         let account = Account {
             id: uuid::Uuid::new_v4().to_string(),
@@ -197,6 +206,7 @@ impl Engine {
             username: config.username,
             imap: config.imap,
             smtp: config.smtp,
+            receiving: config.receiving,
             color: self.store.next_account_color()?,
             created_at: now_millis(),
         };
@@ -242,8 +252,7 @@ impl Engine {
 
     pub async fn update_password(&self, account_id: &str, secret: String) -> Result<()> {
         let account = self.store.account(account_id)?;
-        let connection = proto_imap::connect(&account.imap, &account.username, &secret).await?;
-        connection.logout().await;
+        check_incoming(account.receiving, &account.imap, &account.username, &secret).await?;
         self.unlock_account(account_id, secret);
         self.dispatch(
             account_id,
@@ -357,6 +366,9 @@ impl Engine {
         for (account_id, ids) in by_account {
             let changed_mailboxes = self.store.set_keywords(&ids, add, remove)?;
             self.events.mailboxes_changed(changed_mailboxes);
+            if self.store.account(&account_id)?.is_pop3() {
+                continue;
+            }
             operations::enqueue_keywords(
                 &self.store,
                 &account_id,
@@ -416,11 +428,20 @@ impl Engine {
             return Ok(relocation);
         }
         let sources = self.store.move_emails(email_ids, from.id, target)?;
-        let not_before = now_millis() + hold.as_millis() as i64;
-        operations::enqueue_relocation(&self.store, &from.account_id, sources, target, not_before)?;
         self.events
             .mailboxes_changed(std::iter::once(from.id).chain(target));
-        self.dispatch(&from.account_id, Command::DrainOperations);
+        // POP3 folders exist only here: the move is done.
+        if !self.store.account(&from.account_id)?.is_pop3() {
+            let not_before = now_millis() + hold.as_millis() as i64;
+            operations::enqueue_relocation(
+                &self.store,
+                &from.account_id,
+                sources,
+                target,
+                not_before,
+            )?;
+            self.dispatch(&from.account_id, Command::DrainOperations);
+        }
         Ok(relocation)
     }
 
@@ -718,7 +739,8 @@ impl Engine {
         let Some(handle) = accounts.get_mut(account_id) else {
             return;
         };
-        if handle.idle.as_ref().is_some_and(|idle| !idle.is_finished()) {
+        if handle.account.is_pop3() || handle.idle.as_ref().is_some_and(|idle| !idle.is_finished())
+        {
             return;
         }
         let account = handle.account.clone();
@@ -770,6 +792,30 @@ async fn watch_inbox(
         }
         tokio::time::sleep(IDLE_RECONNECT_DELAY).await;
     }
+}
+
+/// Logs in to the incoming server, to check the settings and password.
+async fn check_incoming(
+    receiving: Receiving,
+    endpoint: &ServerEndpoint,
+    username: &str,
+    secret: &str,
+) -> Result<()> {
+    match receiving {
+        Receiving::Imap => {
+            proto_imap::connect(endpoint, username, secret)
+                .await?
+                .logout()
+                .await
+        }
+        Receiving::Pop3 { .. } => {
+            proto_pop3::connect(endpoint, username, secret)
+                .await?
+                .quit()
+                .await?
+        }
+    }
+    Ok(())
 }
 
 fn post_one_click(url: &str) -> Result<()> {
@@ -839,6 +885,7 @@ pub(crate) mod test_support {
             username: id.into(),
             imap: endpoint.clone(),
             smtp: endpoint,
+            receiving: Default::default(),
             color: 0,
             created_at: 0,
         }

@@ -4,6 +4,7 @@ services:
     container_name: openmailbox-mail
     ports:
       - "3993:3993"
+      - "3995:3995"
       - "3465:3465"
     volumes:
       - ./tools/mail-server/.certificates/server.p12:/home/greenmail/greenmail.p12:ro
@@ -13,7 +14,7 @@ services:
         -Dgreenmail.hostname=0.0.0.0
         -Dgreenmail.tls.keystore.file=/home/greenmail/greenmail.p12
         -Dgreenmail.tls.keystore.password=changeit
-        -Dgreenmail.users=alice:secret@example.com,bob:secret@example.com
+        -Dgreenmail.users=alice:secret@example.com,bob:secret@example.com,carol:secret@example.com
         -Dgreenmail.users.login=email
       JAVA_OPTS: -Djava.net.preferIPv4Stack=true -Xmx1g
 
