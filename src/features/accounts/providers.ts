@@ -131,24 +131,27 @@ export interface OvhOffer {
   editableHost: boolean;
 }
 
+const withPop = (config: ServerConfig, pop3: string): ServerConfig => ({ ...config, pop3: { host: pop3, port: 995, security: Security.Tls } });
+
 export const OVH_OFFERS: OvhOffer[] = [
-  { identifier: 'mxplan', name: 'MX Plan', servers: servers('ssl0.ovh.net', 'ssl0.ovh.net'), editableHost: false },
+  { identifier: 'mxplan', name: 'MX Plan', servers: withPop(servers('ssl0.ovh.net', 'ssl0.ovh.net'), 'ssl0.ovh.net'), editableHost: false },
   {
     identifier: 'emailpro',
     name: 'Email Pro',
-    servers: servers('pro1.mail.ovh.net', 'pro1.mail.ovh.net', 587),
+    servers: withPop(servers('pro1.mail.ovh.net', 'pro1.mail.ovh.net', 587), 'pro1.mail.ovh.net'),
     editableHost: true,
   },
   {
     identifier: 'exchange',
     name: 'Hosted Exchange',
-    servers: servers('ex5.mail.ovh.net', 'ex5.mail.ovh.net', 587),
+    servers: withPop(servers('ex5.mail.ovh.net', 'ex5.mail.ovh.net', 587), 'ex5.mail.ovh.net'),
     editableHost: true,
   },
   {
     identifier: 'zimbra',
     name: 'Zimbra',
-    servers: servers('zimbra1.mail.ovh.net', 'zimbra1.mail.ovh.net', 587),
+    // zimbra1 refuses POP3; OVHcloud's Zimbra guide gives pop.mail.ovh.net.
+    servers: withPop(servers('zimbra1.mail.ovh.net', 'zimbra1.mail.ovh.net', 587), 'pop.mail.ovh.net'),
     editableHost: true,
   },
 ];

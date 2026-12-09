@@ -23,8 +23,10 @@ function emptyServers(email: string): ServerConfig {
 /** The usual server of the other protocol, from the host of this one. */
 function otherIncoming(servers: ServerConfig, pop3: boolean): ServerEndpoint {
   if (pop3 && servers.pop3) return servers.pop3;
-  const domain = servers.imap.host.replace(/^(imap|pop3?)\./, '');
-  return { host: domain ? `${pop3 ? 'pop' : 'imap'}.${domain}` : '', port: pop3 ? 995 : 993, security: Security.Tls };
+  // imap.x ↔ pop.x; any other name (ssl0.ovh.net, mail.x) usually serves both protocols.
+  const host = servers.imap.host;
+  const swapped = /^(imap|pop3?)\./.test(host) ? host.replace(/^(imap|pop3?)\./, pop3 ? 'pop.' : 'imap.') : host;
+  return { host: swapped, port: pop3 ? 995 : 993, security: Security.Tls };
 }
 
 export function useAccountSetup(provider: MailProvider, onDone: (account: Account) => void) {
