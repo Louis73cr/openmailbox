@@ -162,35 +162,15 @@ describe('thread list', () => {
     expect(await screen.findByText(i18n.t('threads.empty'))).toBeOnTheScreen();
   });
 
-  it('previews a thread on long press without marking it read', async () => {
-    core.body.mockResolvedValue({ text: 'Bonjour, voici la facture du mois.', hasRemoteContent: false, attachments: [] });
+  it('starts selecting from the thread held down, then ticks others with a tap', async () => {
     renderWithProviders(<MailboxScreen />);
     fireEvent(await screen.findByText('Facture disponible'), 'longPress');
+    expect(await screen.findByText(i18n.t('threads.selectedCount', { count: 1 }))).toBeOnTheScreen();
+    expect(mockRouter.push).not.toHaveBeenCalled();
 
-    expect(await screen.findByText('Bonjour, voici la facture du mois.')).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: 'Reply All' })).toBeOnTheScreen();
+    fireEvent.press(screen.getByText('Lancement du projet Atlas'));
+    expect(await screen.findByText(i18n.t('threads.selectedCount', { count: 2 }))).toBeOnTheScreen();
     expect(core.setThreadKeywords).not.toHaveBeenCalled();
-  });
-
-  it('moves junk back to the inbox from the preview', async () => {
-    mockParams = { id: 'mailbox-junk' };
-    queryClient.setQueryData(queryKeys.mailboxes, [
-      makeMailbox({ unreadCount: 1 }),
-      makeMailbox({ id: 'mailbox-junk', name: 'Junk', role: MailboxRole.Junk }),
-      makeMailbox({ id: 'mailbox-trash', name: 'Trash', role: MailboxRole.Trash }),
-    ]);
-    const junk = makeThread({ key: 'mailbox-junk:thread-9', mailboxId: 'mailbox-junk' });
-    core.listThreads.mockResolvedValue({ threads: [junk] });
-    core.moveThread.mockResolvedValue({ emailIds: ['email-1'], targetMailboxId: 'mailbox-inbox' });
-    renderWithProviders(<MailboxScreen />);
-    fireEvent(await screen.findByText('Lancement du projet Atlas'), 'longPress');
-
-    await act(async () => fireEvent.press(await screen.findByRole('button', { name: 'Not Junk' })));
-
-    const [mailboxId, , destination, hold] = core.moveThread.mock.calls[0];
-    expect(mailboxId).toBe('mailbox-junk');
-    expect(Destination.Inbox.instanceOf(destination)).toBe(true);
-    expect(hold).toBe(5000);
   });
 
   it('moves a thread to the folder picked from Move…', async () => {

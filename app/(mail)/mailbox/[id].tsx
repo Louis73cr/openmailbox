@@ -26,7 +26,6 @@ import { SearchResults } from '@/features/search/SearchResults';
 import { useIsSyncing, useSyncLabel } from '@/features/sync/useSyncLabel';
 import { SwipeableThreadRow } from '@/features/threads/components/SwipeableThreadRow';
 import { ThreadActionSheet } from '@/features/threads/components/ThreadActionSheet';
-import { ThreadPreview } from '@/features/threads/components/ThreadPreview';
 import { SelectionToolbar, useSelectionActions, type MarkAction } from '@/features/threads/components/SelectionToolbar';
 import { THREAD_ACTION_PRESENTATION } from '@/features/threads/threadActions';
 import { FilterPill } from '@/features/threads/components/FilterPill';
@@ -152,7 +151,6 @@ export function MailboxScreen() {
     if (!unified) mailCore().openMailbox(scope).catch(() => undefined);
   }, [scope, unified]);
 
-  const [previewed, setPreviewed] = useState<ThreadSummary | null>(null);
   const [sheetThread, setSheetThread] = useState<ThreadSummary | null>(null);
   const [moving, setMoving] = useState<ThreadSummary | null>(null);
   const [categorizing, setCategorizing] = useState<ThreadSummary | null>(null);
@@ -160,7 +158,15 @@ export function MailboxScreen() {
   const selectionActions = useSelectionActions([...selection.selected.values()], selection.end);
   const threadActions = useThreadActions(setMoving, setCategorizing);
   const { run, actionsFor } = threadActions;
-  const { toggle } = selection;
+  const { toggle, start: startSelection } = selection;
+  const selectFrom = useCallback(
+    (thread: ThreadSummary) => {
+      haptic();
+      markKept([thread.threadId]);
+      startSelection(thread);
+    },
+    [markKept, startSelection],
+  );
   const runThreadAction = useCallback(
     (action: ThreadActionId, thread: ThreadSummary) => {
       markKept([thread.threadId]);
@@ -210,13 +216,13 @@ export function MailboxScreen() {
         canArchive={actionsFor(item).includes('archive')}
         menuActions={selection.active ? undefined : actionsFor(item)}
         onOpen={selection.active ? toggleSelected : openThread}
-        onLongPress={setPreviewed}
+        onLongPress={selectFrom}
         onAction={runThreadAction}
         onMore={setSheetThread}
         selected={selection.active ? selection.selected.has(item.key) : undefined}
       />
     ),
-    [inPane, runRowAction, showAccountAccent, accentByAccount, actionsFor, openThread, runThreadAction, selection.active, selection.selected, toggleSelected],
+    [inPane, runRowAction, showAccountAccent, accentByAccount, actionsFor, openThread, runThreadAction, selection.active, selection.selected, toggleSelected, selectFrom],
   );
 
   const Categories = inPane ? DeskCategoryBar : CategoryBar;
@@ -309,13 +315,6 @@ export function MailboxScreen() {
   );
   const overlays = (
     <>
-      <ThreadPreview
-        thread={previewed}
-        actions={previewed ? threadActions.actionsFor(previewed) : []}
-        onAction={runThreadAction}
-        onOpen={openThread}
-        onClose={() => setPreviewed(null)}
-      />
       <ThreadActionSheet
         thread={sheetThread}
         actions={sheetThread ? threadActions.actionsFor(sheetThread) : []}
@@ -372,7 +371,7 @@ export function MailboxScreen() {
           {LIQUID_GLASS || selection.active ? null : (
             <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel={t('compose.newMessage')} onPress={compose} />
           )}
-          <Stack.Toolbar.Button onPress={selection.active ? selection.end : selection.start} disabled={!selection.active && data.length === 0}>
+          <Stack.Toolbar.Button onPress={selection.active ? selection.end : () => selection.start()} disabled={!selection.active && data.length === 0}>
             {selection.active ? t('threads.selectDone') : t('threads.select')}
           </Stack.Toolbar.Button>
         </Stack.Toolbar>
@@ -462,7 +461,7 @@ export function MailboxScreen() {
               round
               size={inPane ? 32 : 40}
               label={selection.active ? t('threads.selectDone') : t('threads.select')}
-              onPress={selection.active ? selection.end : selection.start}
+              onPress={selection.active ? selection.end : () => selection.start()}
               disabled={!selection.active && data.length === 0}
             />
           }

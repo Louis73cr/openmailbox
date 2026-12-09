@@ -17,8 +17,9 @@ export function useThreadSelection() {
     });
   }, []);
 
-  const start = useCallback(() => {
-    setSelected(new Map());
+  /** Starts selecting, with `thread` already ticked when given (a long press on a row). */
+  const start = useCallback((thread?: ThreadSummary) => {
+    setSelected(thread ? new Map([[thread.key, thread]]) : new Map());
     setActive(true);
   }, []);
 
