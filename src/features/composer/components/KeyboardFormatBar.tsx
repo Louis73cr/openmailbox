@@ -20,10 +20,11 @@ interface Props {
   onCommand: (command: string) => void;
   onLink: () => void;
   onSize: () => void;
+  onFont?: () => void;
   onColor: (kind: 'text' | 'highlight') => void;
 }
 
-function KeyboardFormatBarImpl({ visible, expanded, onToggle, state, onCommand, onLink, onSize, onColor }: Props) {
+function KeyboardFormatBarImpl({ visible, expanded, onToggle, state, onCommand, onLink, onSize, onFont, onColor }: Props) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const progress = useSharedValue(0);
@@ -62,7 +63,7 @@ function KeyboardFormatBarImpl({ visible, expanded, onToggle, state, onCommand, 
       </View>
       {expanded ? (
         <Animated.View style={[styles.tools, reveal]}>
-          <FormatBar compact state={state} onCommand={onCommand} onLink={onLink} onSize={onSize} onColor={onColor} />
+          <FormatBar compact state={state} onCommand={onCommand} onLink={onLink} onSize={onSize} onFont={onFont} onColor={onColor} />
         </Animated.View>
       ) : null}
     </Animated.View>

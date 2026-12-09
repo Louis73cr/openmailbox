@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GlassView } from 'expo-glass-effect';
 import { useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { ALargeSmall, Baseline, Bold, Highlighter, Italic, Link, List, ListOrdered, RemoveFormatting, Strikethrough, Underline, type LucideIcon } from 'lucide-react-native';
+import { ALargeSmall, Baseline, Type, Bold, Highlighter, Italic, Link, List, ListOrdered, RemoveFormatting, Strikethrough, Underline, type LucideIcon } from 'lucide-react-native';
 
 import { LIQUID_GLASS } from '@/ui/nativeChrome';
 
@@ -22,15 +22,20 @@ interface Props {
   onCommand: (command: string) => void;
   onLink: () => void;
   onSize: () => void;
+  /** Web: font family menu. */
+  onFont?: () => void;
   onColor: (kind: 'text' | 'highlight') => void;
 }
 
-function FormatBarImpl({ state, compact = false, onCommand, onLink, onSize, onColor }: Props) {
+function FormatBarImpl({ state, compact = false, onCommand, onLink, onSize, onFont, onColor }: Props) {
   const { t } = useTranslation();
   const { colors, dark } = useTheme();
 
   const groups: Tool[][] = [
-    [{ key: 'size', label: t('signature.textSize'), icon: ALargeSmall, onPress: onSize }],
+    [
+      ...(onFont ? [{ key: 'font', label: t('signature.font'), icon: Type, onPress: onFont }] : []),
+      { key: 'size', label: t('signature.textSize'), icon: ALargeSmall, onPress: onSize },
+    ],
     [
       { key: 'bold', label: t('signature.bold'), icon: Bold, active: state.bold, onPress: () => onCommand('bold') },
       { key: 'italic', label: t('signature.italic'), icon: Italic, active: state.italic, onPress: () => onCommand('italic') },

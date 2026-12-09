@@ -1,8 +1,9 @@
 import { memo, useMemo, type RefObject } from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { useTheme } from 'expo-router';
 import { EnrichedTextInput, type EnrichedTextInputInstance, type OnChangeStateEvent, type OnLinkDetected } from 'react-native-enriched-html';
 
+import { MAIL_FONT } from '@/features/composer/signature';
 import type { EditorState } from '@/features/signatures/FormatBar';
 
 interface RichBodyProps {
@@ -44,7 +45,8 @@ function RichBodyImpl({ ref, nativeID, placeholder, onFocusChange, onTextChange,
       placeholder={placeholder}
       placeholderTextColor={colors.textTertiary}
       cursorColor={colors.primary}
-      selectionColor={colors.primary}
+      // Web: the selection paints behind the text; a solid primary hid links (same colour).
+      selectionColor={Platform.OS === 'web' ? `${colors.primary}40` : colors.primary}
       htmlStyle={htmlStyle}
       onFocus={() => onFocusChange(true)}
       onBlur={() => onFocusChange(false)}
@@ -60,5 +62,6 @@ function RichBodyImpl({ ref, nativeID, placeholder, onFocusChange, onTextChange,
 export const RichBody = memo(RichBodyImpl);
 
 const styles = StyleSheet.create({
-  body: { fontSize: 16, lineHeight: 22, minHeight: 160, paddingTop: 16 },
+  // Web: the font the mail is sent in (mailHtml), not the browser's default serif.
+  body: { fontSize: 16, lineHeight: 22, minHeight: 160, paddingTop: 16, ...(Platform.OS === 'web' ? { fontFamily: MAIL_FONT } : null) },
 });

@@ -47,7 +47,7 @@ export function loadAvatar(email: string): Promise<string | null> {
 async function lookUp(address: string): Promise<string | null> {
   for (const source of avatarSources(address)) {
     const url = source.startsWith(BIMI_SOURCE) ? await bimiLogo(source.slice(BIMI_SOURCE.length)) : source;
-    if (url && (await fetch(proxied(url)).then((response) => response.ok, () => false))) return remember(address, proxied(url));
+    if (url && (await fetch(proxied(url)).then((response) => response.status === 200, () => false))) return remember(address, proxied(url));
   }
   return remember(address, null);
 }

@@ -348,7 +348,16 @@
     "textColor": "Couleur du texte",
     "textSize": "Taille du texte",
     "tooLarge": "Cette signature est trop volumineuse. Retirez des images ou de la mise en forme.",
-    "underline": "Souligné"
+    "underline": "Souligné",
+    "font": "Police",
+    "fonts": {
+      "default": "Par défaut",
+      "serif": "Serif",
+      "mono": "Chasse fixe",
+      "wide": "Large",
+      "narrow": "Étroite",
+      "rounded": "Arrondie"
+    }
   },
   "sync": {
     "authFailed": "Mot de passe requis",

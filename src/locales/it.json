@@ -348,7 +348,16 @@
     "textColor": "Colore testo",
     "textSize": "Dimensione testo",
     "tooLarge": "Questa firma è troppo grande. Rimuovi alcune immagini o formattazioni.",
-    "underline": "Sottolineato"
+    "underline": "Sottolineato",
+    "font": "Carattere",
+    "fonts": {
+      "default": "Predefinito",
+      "serif": "Serif",
+      "mono": "Monospazio",
+      "wide": "Largo",
+      "narrow": "Stretto",
+      "rounded": "Arrotondato"
+    }
   },
   "sync": {
     "authFailed": "Password richiesta",

@@ -348,7 +348,16 @@
     "textColor": "Color del tèxte",
     "textSize": "Talha del tèxte",
     "tooLarge": "Aquesta signatura es tròp voluminosa. Levatz d’imatges o de mesa en forma.",
-    "underline": "Soslinhat"
+    "underline": "Soslinhat",
+    "font": "Poliça",
+    "fonts": {
+      "default": "Per defaut",
+      "serif": "Serif",
+      "mono": "Espaçament fix",
+      "wide": "Larga",
+      "narrow": "Estrecha",
+      "rounded": "Arredondida"
+    }
   },
   "sync": {
     "authFailed": "Senhal requerit",

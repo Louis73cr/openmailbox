@@ -348,7 +348,16 @@
     "textColor": "Color del texto",
     "textSize": "Tamaño del texto",
     "tooLarge": "Esta firma es demasiado grande. Quita algunas imágenes o formatos.",
-    "underline": "Subrayado"
+    "underline": "Subrayado",
+    "font": "Fuente",
+    "fonts": {
+      "default": "Predeterminada",
+      "serif": "Serif",
+      "mono": "Monoespaciada",
+      "wide": "Ancha",
+      "narrow": "Estrecha",
+      "rounded": "Redondeada"
+    }
   },
   "sync": {
     "authFailed": "Se necesita la contraseña",

@@ -216,6 +216,7 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
     body.current?.setSelection(selection.current.start, selection.current.end);
   }, []);
   const openSize = useCallback(() => setPanel('size'), []);
+  const openFont = useCallback(() => setPanel('font'), []);
   const openColor = useCallback((kind: 'text' | 'highlight') => setPanel(kind), []);
   const runCommand = useCallback(
     (command: string) => {
@@ -360,6 +361,7 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
       onCommand={runCommand}
       onLink={openLink}
       onSize={openSize}
+      onFont={Platform.OS === 'web' ? openFont : undefined}
       onColor={openColor}
     />
   );
@@ -531,6 +533,7 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
           body.current?.setStyle({ fontSize: px });
           if (bold && !editorState.bold) body.current?.toggleBold();
         }}
+        onFont={(css) => body.current?.setStyle({ fontFamily: css })}
         onColor={(kind, hex) => body.current?.setStyle(kind === 'highlight' ? { backgroundColor: hex } : { foregroundColor: hex })}
         onSaveLink={(url) => {
           const { start, end, text } = linkTarget ?? selection.current;

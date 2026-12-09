@@ -348,7 +348,16 @@
     "textColor": "Cor do texto",
     "textSize": "Tamanho do texto",
     "tooLarge": "Esta assinatura é demasiado grande. Remova algumas imagens ou formatação.",
-    "underline": "Sublinhado"
+    "underline": "Sublinhado",
+    "font": "Tipo de letra",
+    "fonts": {
+      "default": "Predefinido",
+      "serif": "Serifa",
+      "mono": "Monoespaçado",
+      "wide": "Largo",
+      "narrow": "Estreito",
+      "rounded": "Arredondado"
+    }
   },
   "sync": {
     "authFailed": "Palavra-passe necessária",

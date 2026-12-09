@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, Platform, StyleSheet, View } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { File } from 'expo-file-system';
 import { useTheme } from 'expo-router';
@@ -41,7 +41,9 @@ function Avatar({ uri, name, size = 40, color }: AvatarProps) {
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const radius = size / 2;
 
-  const svg = uri && uri !== failedUri && uri.endsWith('.svg') ? svgAt(uri) : null;
+  // Native reads SVG logos from disk for SvgXml; a browser's <img> shows them as they are.
+  const asSvg = Platform.OS !== 'web' && !!uri?.endsWith('.svg');
+  const svg = uri && uri !== failedUri && asSvg ? svgAt(uri) : null;
   if (svg) {
     return (
       <View
@@ -53,7 +55,7 @@ function Avatar({ uri, name, size = 40, color }: AvatarProps) {
     );
   }
 
-  if (uri && uri !== failedUri && !uri.endsWith('.svg')) {
+  if (uri && uri !== failedUri && !asSvg) {
     return (
       <Image
         testID="avatar-picture"

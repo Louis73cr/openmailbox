@@ -1196,7 +1196,8 @@ async fn image(State(app): State<Shared>, headers: HeaderMap, Query(query): Quer
             bytes,
         )
             .into_response(),
-        None => fail(StatusCode::NOT_FOUND, "no image"),
+        // No logo is the usual answer (Gravatar, favicons): 204, not an error in every console.
+        None => StatusCode::NO_CONTENT.into_response(),
     }
 }
 

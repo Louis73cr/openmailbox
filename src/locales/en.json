@@ -348,7 +348,16 @@
     "textColor": "Text Color",
     "textSize": "Text Size",
     "tooLarge": "This signature is too large. Remove some images or formatting.",
-    "underline": "Underline"
+    "underline": "Underline",
+    "font": "Font",
+    "fonts": {
+      "default": "Default",
+      "serif": "Serif",
+      "mono": "Monospace",
+      "wide": "Wide",
+      "narrow": "Narrow",
+      "rounded": "Rounded"
+    }
   },
   "sync": {
     "authFailed": "Password required",

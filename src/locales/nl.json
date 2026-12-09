@@ -348,7 +348,16 @@
     "textColor": "Tekstkleur",
     "textSize": "Tekstgrootte",
     "tooLarge": "Deze handtekening is te groot. Verwijder wat afbeeldingen of opmaak.",
-    "underline": "Onderstrepen"
+    "underline": "Onderstrepen",
+    "font": "Lettertype",
+    "fonts": {
+      "default": "Standaard",
+      "serif": "Schreef",
+      "mono": "Vaste breedte",
+      "wide": "Breed",
+      "narrow": "Smal",
+      "rounded": "Rond"
+    }
   },
   "sync": {
     "authFailed": "Wachtwoord vereist",

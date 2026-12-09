@@ -348,7 +348,16 @@
     "textColor": "Textfarbe",
     "textSize": "Textgröße",
     "tooLarge": "Diese Signatur ist zu groß. Entferne einige Bilder oder Formatierungen.",
-    "underline": "Unterstrichen"
+    "underline": "Unterstrichen",
+    "font": "Schrift",
+    "fonts": {
+      "default": "Standard",
+      "serif": "Serifen",
+      "mono": "Festbreite",
+      "wide": "Breit",
+      "narrow": "Schmal",
+      "rounded": "Rund"
+    }
   },
   "sync": {
     "authFailed": "Passwort erforderlich",
