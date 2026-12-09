@@ -1,0 +1,53 @@
+configuration:
+  mode:
+    name: Mode
+    description: "full: webmail and API. back: API only, for the mobile and desktop apps. front: webmail only, using the server in remote_api."
+  remote_api:
+    name: Remote server
+    description: "front mode: https address of the Open Mailbox server to use."
+  public_url:
+    name: Public address
+    description: "https address of this app's port as browsers reach it; enables the OIDC sign-in in the browser (redirect URI <address>/api/oidc/callback)."
+  oidc_issuer:
+    name: OIDC issuer
+    description: Exact issuer URL of the identity provider (https).
+  oidc_client_id:
+    name: OIDC client ID
+  oidc_client_secret:
+    name: OIDC client secret
+    description: Only for a confidential client; leave empty for a public client (PKCE).
+  oidc_name:
+    name: OIDC button label
+    description: "Shown as « Se connecter avec <name> » on the sign-in page and in the apps (default: the issuer's host)."
+  oidc_auto_redirect:
+    name: Go straight to the identity provider
+    description: "The sign-in page redirects to the provider when it is the only method offered (never after a failed attempt)."
+  login_password:
+    name: Password sign-in
+    description: "auto (default): offered when server users exist (mail-web user add). off also refuses /api/login with a password."
+  login_passkey:
+    name: Passkey sign-in
+    description: "auto (default): offered when a server user has added a passkey. off also refuses the passkey routes."
+  login_oidc:
+    name: Browser OIDC sign-in
+    description: "auto (default): offered when the OIDC provider and the public address are set. off also closes /api/oidc/*."
+  signup:
+    name: Account creation
+    description: "Who gets a mailbox space on first sign-in. on (default): anyone signed in; oidc: only users of the OIDC provider (it decides who may sign in); off: nobody new."
+  sync_history:
+    name: Mail history
+    description: "all (default): the server downloads every mailbox's whole history in the background; recent: the last 30 days, older on request."
+  oidc_discovery_url:
+    name: OIDC discovery URL
+    description: "Only when it is not <issuer>/.well-known/openid-configuration (Nextcloud: …/index.php/.well-known/openid-configuration)."
+  frame_ancestors:
+    name: Allowed embedding sites
+    description: "Sites allowed to show the webmail in a frame, space separated (https://cloud.example.org)."
+  secrets_encryption:
+    name: Encrypt mail passwords
+    description: "Off: IMAP/SMTP passwords are stored in plaintext (secrets.json, readable by root only). Switching migrates the existing ones."
+  server_name:
+    name: Server name
+    description: Name announced to the apps (/.well-known/openmailbox).
+network:
+  8080/tcp: Direct access for the mobile and desktop apps (API) and OIDC sign-in.

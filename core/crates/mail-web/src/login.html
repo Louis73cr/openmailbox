@@ -5,39 +5,115 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Open Mailbox</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f5f5f7; --card: #fff; --text: #1a1a1a; --muted: #666; --accent: #0b6bcb; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111113; --card: #1c1c1e; --text: #f1f1f1; --muted: #aaa; --accent: #4ea5ff; } }
+  :root { color-scheme: light dark; --bg: #fff; --field: #fff; --line: #d2d2d7; --text: #1d1d1f; --muted: #6e6e73; --accent: #0071e3; --error: #e30000; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --field: #1c1c1e; --line: #424245; --text: #f5f5f7; --muted: #a1a1a6; --accent: #2997ff; --error: #ff6961; } }
+  * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text);
-         font: 15px/1.4 -apple-system, Roboto, "Helvetica Neue", sans-serif; }
-  form { background: var(--card); padding: 32px; border-radius: 16px; width: min(340px, calc(100vw - 32px)); box-sizing: border-box;
-         display: grid; gap: 12px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.08); }
-  h1 { margin: 0 0 8px; font-size: 22px; }
-  label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
-  input { font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid rgb(128 128 128 / 0.35); background: transparent; color: var(--text); }
-  button { font: inherit; font-weight: 600; padding: 11px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer; }
-  p { margin: 0; color: #d33; min-height: 1.4em; font-size: 13px; }
+         font: 17px/1.47 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  form { width: min(360px, calc(100vw - 40px)); display: grid; gap: 16px; text-align: center; padding: 40px 0; }
+  .icon { width: 72px; height: 72px; margin: 0 auto 4px; }
+  h1 { margin: 0; font-size: 32px; line-height: 1.125; font-weight: 600; letter-spacing: -0.003em; }
+  .lead { margin: 0 0 8px; color: var(--muted); font-size: 17px; }
+  .fields { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--field); text-align: left; }
+  .fields input { display: block; width: 100%; font: inherit; padding: 16px; border: 0; background: transparent; color: var(--text); outline: none; }
+  .fields label + label input { border-top: 1px solid var(--line); }
+  .fields:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+  button, a.sso { font: inherit; font-weight: 500; padding: 13px 22px; border: 0; border-radius: 980px; background: var(--accent); color: #fff;
+                  cursor: pointer; text-decoration: none; display: block; }
+  button:hover, a.sso:hover { filter: brightness(1.08); }
+  button:focus-visible, a.sso:focus-visible, summary:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+  button.link { background: transparent; color: var(--accent); padding: 4px; font-size: 15px; }
+  #error { margin: 0; color: var(--error); min-height: 1.4em; font-size: 14px; }
+  details > div { display: grid; gap: 16px; margin-top: 16px; }
+  summary { cursor: pointer; color: var(--accent); font-size: 15px; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<form id="form">
-  <h1>Open Mailbox</h1>
-  <label>Nom d'utilisateur<input name="username" autocomplete="username" autocapitalize="none" required autofocus></label>
-  <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
-  <p id="error" role="alert"></p>
-  <button>Se connecter</button>
+<form id="form"{{RENDERED}}>
+  <svg class="icon" viewBox="0 0 72 72" aria-hidden="true">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0284cc"/><stop offset="1" stop-color="#1eaeff"/></linearGradient></defs>
+    <rect width="72" height="72" rx="16" fill="url(#g)"/>
+    <rect x="17" y="22" width="38" height="28" rx="6" fill="#fff" fill-opacity=".85"/>
+    <path d="M18 26l18 11 18-11" fill="none" stroke="#0b8fdc" stroke-opacity=".55" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <h1>Connexion</h1>
+  <p class="lead">Accédez à vos mails avec Open Mailbox.</p>
+  <a class="sso" id="sso" href="api/oidc/login" target="_top"{{SSO_HIDDEN}}>{{SSO_LABEL}}</a>
+  <p id="error" role="alert">{{ERROR}}</p>
+  <details id="local"{{LOCAL}}>
+    <summary{{SUMMARY_HIDDEN}}>Autre méthode</summary>
+    <div>
+      <div class="fields">
+        <label><span class="visually-hidden">Nom d'utilisateur</span><input name="username" placeholder="Nom d'utilisateur" autocomplete="username" autocapitalize="none" required></label>
+        <label{{PASSWORD_HIDDEN}}><span class="visually-hidden">Mot de passe</span><input name="password" type="password" placeholder="Mot de passe" autocomplete="current-password"></label>
+      </div>
+      <button{{PASSWORD_HIDDEN}}>Se connecter</button>
+      <button type="button" class="link" id="passkey"{{PASSKEY_HIDDEN}}>Se connecter avec une passkey</button>
+    </div>
+  </details>
 </form>
 <script>
+  // Set by the server: the sub-path the app is served under ("" at the root).
+  const base = window.__OMW_BASE__ || '';
+  const sso = document.getElementById('sso');
   const form = document.getElementById('form');
+  const error = document.getElementById('error');
+  // Rendered by the server that serves it; a front-only server asks the remote one.
+  if (!form.dataset.rendered) fetch(base + '/api/auth-config').then((r) => r.json()).then((config) => {
+    if (config.webLogin) {
+      if (config.oidc?.name) sso.textContent = 'Se connecter avec ' + config.oidc.name;
+      sso.hidden = false;
+    }
+  }).catch(() => {});
+
+  // Passkey: its PRF output (WebAuthn extension) opens the user's vault on the server, which is the
+  // proof of identity. The output is a secret: sent once over HTTPS, wiped here after.
+  const passkey = document.getElementById('passkey');
+  if (!window.PublicKeyCredential) passkey.hidden = true;
+  const toBytes = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const toText = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  passkey.addEventListener('click', async () => {
+    const username = form.username.value.trim();
+    if (!username) { error.textContent = 'Saisissez d’abord votre nom d’utilisateur.'; form.username.focus(); return; }
+    error.textContent = '';
+    try {
+      const options = await fetch(base + '/api/login/passkeys', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username }),
+      }).then((r) => r.json());
+      const credential = await navigator.credentials.get({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: options.credentials.map((c) => ({ type: 'public-key', id: toBytes(c.id) })),
+        userVerification: 'required',
+        extensions: { prf: { evalByCredential: Object.fromEntries(options.credentials.map((c) => [c.id, { first: toBytes(c.salt) }])) } },
+      } });
+      const first = credential.getClientExtensionResults().prf?.results?.first;
+      if (!first) { error.textContent = 'Ce gestionnaire de passkeys ne prend pas en charge le déverrouillage (extension PRF).'; return; }
+      const prf = toText(first);
+      new Uint8Array(first.buffer ?? first).fill(0);
+      const response = await fetch(base + '/api/login', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username, credentialId: credential.id, prf }),
+      });
+      if (response.ok) location.assign(base + '/');
+      else error.textContent = 'Cette passkey n’ouvre pas ce compte.';
+    } catch {
+      error.textContent = 'Connexion par passkey annulée ou impossible.';
+    }
+  });
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const data = new FormData(form);
-    const response = await fetch('/api/login', {
+    const response = await fetch(base + '/api/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ username: data.get('username'), password: data.get('password') }),
     });
-    if (response.ok) location.assign('/');
-    else document.getElementById('error').textContent = 'Nom d’utilisateur ou mot de passe incorrect.';
+    if (response.ok) location.assign(base + '/');
+    else error.textContent = 'Nom d’utilisateur ou mot de passe incorrect.';
   });
 </script>
 </body>

@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+mail-crypto = { path = "../mail-crypto" }
+zeroize = "1.9"
 mail-ffi = { path = "../mail-ffi", features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -19,6 +21,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 argon2 = "0.5"
 sha2 = "0.11"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+base64.workspace = true
 
 [features]
 test-ca = ["mail-ffi/test-ca"]

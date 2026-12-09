@@ -1,0 +1,38 @@
+name: Open Mailbox
+version: "1.4.0"
+slug: openmailbox
+description: Webmail IMAP/SMTP, et serveur des apps Open Mailbox mobile et bureau
+url: https://github.com/Louis73cr/openmailbox
+arch:
+  - aarch64
+  - amd64
+ingress: true
+ingress_port: 8080
+# Uploads of attachments are streamed instead of buffered by the Supervisor.
+ingress_stream: true
+panel_icon: mdi:email-outline
+panel_title: Mail
+# Off by default: set a host port to reach the API from the mobile and desktop apps.
+ports:
+  8080/tcp: null
+options:
+  mode: full
+  secrets_encryption: true
+schema:
+  mode: list(full|back|front)
+  remote_api: url?
+  public_url: url?
+  oidc_issuer: url?
+  oidc_client_id: str?
+  oidc_client_secret: password?
+  oidc_name: str?
+  oidc_auto_redirect: bool?
+  login_password: list(auto|on|off)?
+  login_passkey: list(auto|on|off)?
+  login_oidc: list(auto|on|off)?
+  signup: list(on|oidc|off)?
+  sync_history: list(all|recent)?
+  oidc_discovery_url: url?
+  frame_ancestors: str?
+  secrets_encryption: bool
+  server_name: str?

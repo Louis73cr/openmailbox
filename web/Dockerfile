@@ -7,14 +7,15 @@
 #   - its own users: docker exec -it <container> mail-web user add|passwd|remove <name>
 #     (argon2id hashes in /data/.auth/users.json, 30-day sessions in /data/.auth/sessions.json;
 #     the web build shows /login, the desktop sends the session token)
-#   - OIDC (e.g. Authentik): OIDC_ISSUER (exact issuer URL) + OIDC_CLIENT_ID (public client used by
-#     the desktop: authorization code + PKCE, redirect http://127.0.0.1:<port>/callback, scopes
-#     openid profile email offline_access); the user is the token's preferred_username
-#   - a sign-in proxy (Authentik forward-auth): USER_HEADER=x-authentik-username; only set it when
-#     every request goes through that proxy, since the header is trusted as is
+#   - OIDC: OIDC_ISSUER (exact issuer URL, https) + OIDC_CLIENT_ID; access tokens of that client are
+#     accepted as bearer tokens (desktop), and with PUBLIC_URL the browser signs in at /login
+#     (redirect URI <PUBLIC_URL>/api/oidc/callback). See INTEGRATIONS.md.
+#   - a sign-in proxy (Authentik forward-auth, Home Assistant ingress): USER_HEADER + TRUSTED_PROXIES
+#     (the header is only believed from those IPs; mail-web refuses to start without them)
 #   - SINGLE_USER=<name>: no sign-in at all (local use only)
 # A server user and an OIDC user with the same name share the same mail.
-# Other variables: DATA_DIR (/data), WEB_DIR (/web), LISTEN (0.0.0.0:8080).
+# Modes: MODE=full (default), back (API only), front (REMOTE_API=https://… : pages here, /api proxied).
+# Every variable: INTEGRATIONS.md. Others: DATA_DIR (/data), WEB_DIR (/web), LISTEN (0.0.0.0:8080).
 FROM node:22-bookworm AS front
 WORKDIR /app
 COPY package.json yarn.lock .yarnrc.yml ./
@@ -23,7 +24,8 @@ COPY modules/mail-core/package.json modules/mail-core/
 COPY patches patches
 RUN corepack enable && yarn install --immutable
 COPY . .
-RUN npx expo export -p web
+# One build for any sub-path: mail-web replaces this placeholder with the prefix it is served under.
+RUN OMW_WEB_BASE=/__omw_base__ npx expo export -p web
 
 FROM rust:1.99-bookworm AS core
 WORKDIR /src

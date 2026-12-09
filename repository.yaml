@@ -1,0 +1,5 @@
+# Home Assistant app repository: add https://github.com/Louis73cr/openmailbox in Settings > Apps.
+# Supervisor reads this file at the repository root and finds the app at any depth
+# (ha/openmailbox/config.yaml).
+name: Open Mailbox
+url: https://github.com/Louis73cr/openmailbox
