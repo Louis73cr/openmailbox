@@ -757,6 +757,22 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         glib::Propagation::Stop
     });
     window.add_controller(keys);
+    // Ctrl+A selects every mail wherever the focus is: before the reader (which would select the
+    // mail's text) and the sidebar (which keeps Ctrl+A to itself) see it. Text fields and dialogs keep it.
+    let select_all = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+    select_all.connect_key_pressed(|controller, key, _, state| {
+        if !state.contains(gdk::ModifierType::CONTROL_MASK) || !matches!(key, gdk::Key::a | gdk::Key::A) {
+            return glib::Propagation::Proceed;
+        }
+        let Some(window) = controller.widget().and_downcast::<adw::ApplicationWindow>() else { return glib::Propagation::Proceed };
+        let typing = gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|focus| focus.is::<gtk::Text>() || focus.is::<gtk::TextView>());
+        if typing || window.visible_dialog().is_some() {
+            return glib::Propagation::Proceed;
+        }
+        ui().list.select_all();
+        glib::Propagation::Stop
+    });
+    window.add_controller(select_all);
 }
 
 /// Arrow keys move through the list wherever the focus is; Shift extends the selection.
