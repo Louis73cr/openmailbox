@@ -9,7 +9,7 @@ use gtk::{gio, glib};
 use mail_ffi::{Account, Address, Draft, EmailSummary, OutgoingAttachment, RenderedBody};
 use serde_json::json;
 
-use crate::{client, reader, rpc, toast};
+use crate::{client, reader, toast};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -20,6 +20,68 @@ pub enum Kind {
 }
 
 /// `Name <a@b>, c@d; …` → addresses.
+/// "Annuler" stays this long after Send; the outbox holds the message a little longer.
+const UNDO_SECONDS: u32 = 5;
+const UNDO_HOLD_MS: i64 = UNDO_SECONDS as i64 * 1000 + 1500;
+
+fn now_ms() -> i64 {
+    glib::real_time() / 1000
+}
+
+/// 8:00 local, `days` from today.
+fn at_eight(days: i32) -> i64 {
+    let today = glib::DateTime::now_local().expect("local time");
+    let day = today.add_days(days).expect("date");
+    glib::DateTime::from_local(day.year(), day.month(), day.day_of_month(), 8, 0, 0.0).map(|d| d.to_unix() * 1000).unwrap_or_default()
+}
+
+/// Tomorrow or Monday at 8, or a day and time picked here.
+fn schedule_popover(do_send: Rc<dyn Fn(Option<i64>)>) -> gtk::Popover {
+    let popover = gtk::Popover::new();
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+    let weekday = glib::DateTime::now_local().map(|d| d.day_of_week()).unwrap_or(1); // 1 = Monday
+    let to_monday = 8 - weekday; // 1 to 7 days ahead
+    for (label, days) in [("Demain à 8 h", 1), ("Lundi à 8 h", to_monday)] {
+        let button = gtk::Button::builder().label(label).css_classes(["flat"]).build();
+        let (do_send, popover) = (do_send.clone(), popover.clone());
+        button.connect_clicked(move |_| {
+            popover.popdown();
+            do_send(Some(at_eight(days)));
+        });
+        column.append(&button);
+    }
+    column.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let calendar = gtk::Calendar::new();
+    let hour = gtk::SpinButton::with_range(0.0, 23.0, 1.0);
+    hour.set_value(8.0);
+    let minute = gtk::SpinButton::with_range(0.0, 55.0, 5.0);
+    let time = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
+    time.append(&hour);
+    time.append(&gtk::Label::new(Some("h")));
+    time.append(&minute);
+    let confirm = gtk::Button::builder().label("Programmer").css_classes(["suggested-action"]).build();
+    {
+        let (calendar, popover) = (calendar.clone(), popover.clone());
+        confirm.connect_clicked(move |_| {
+            let day = calendar.date();
+            let at = glib::DateTime::from_local(day.year(), day.month(), day.day_of_month(), hour.value_as_int(), minute.value_as_int(), 0.0)
+                .map(|d| d.to_unix() * 1000)
+                .unwrap_or_default();
+            if at <= now_ms() {
+                toast("Choisissez un moment à venir");
+                return;
+            }
+            popover.popdown();
+            do_send(Some(at));
+        });
+    }
+    column.append(&calendar);
+    column.append(&time);
+    column.append(&confirm);
+    popover.set_child(Some(&column));
+    popover
+}
+
 pub fn parse_addresses(text: &str) -> Vec<Address> {
     let mut parts = vec![String::new()];
     let mut quoted = false;
@@ -91,7 +153,7 @@ pub fn open(parent: &impl IsA<gtk::Window>, accounts: &[Account], kind: Kind, so
                 }
                 subject = prefixed("Re:", &original);
                 let quoted: String = text.lines().map(|line| format!("> {line}\n")).collect();
-                body = format!("\n\nLe {when}, {} a écrit :\n{quoted}", reader::sender(email));
+                body = format!("\n\nLe {when}, {} a écrit :\n{quoted}", reader::sender_with_address(email));
                 reply_to = Some(email.id.clone());
             }
             Kind::Forward => {
@@ -121,6 +183,8 @@ pub fn open(parent: &impl IsA<gtk::Window>, accounts: &[Account], kind: Kind, so
     let send = gtk::Button::builder().label("Envoyer").tooltip_text("Envoyer (Ctrl+Entrée)").css_classes(["suggested-action"]).build();
     let attach = gtk::Button::builder().icon_name("mail-attachment-symbolic").tooltip_text("Joindre un fichier").build();
     header.pack_end(&send);
+    let schedule = gtk::MenuButton::builder().icon_name("alarm-symbolic").tooltip_text("Programmer l'envoi").build();
+    header.pack_end(&schedule);
     header.pack_start(&attach);
 
     let labels: Vec<String> = accounts.iter().map(|a| format!("{} <{}>", a.display_name, a.email)).collect();
@@ -155,8 +219,11 @@ pub fn open(parent: &impl IsA<gtk::Window>, accounts: &[Account], kind: Kind, so
     content.append(&files);
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     content.append(&scroller);
+    // After Send: a few seconds to take the message back, the composer still open.
+    let pending = adw::Banner::builder().button_label("Annuler").build();
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
+    view.add_top_bar(&pending);
     view.set_content(Some(&content));
     toasts.set_child(Some(&view));
     window.set_content(Some(&toasts));
@@ -192,63 +259,111 @@ pub fn open(parent: &impl IsA<gtk::Window>, accounts: &[Account], kind: Kind, so
     let focus = if to_list.is_empty() { to_entry.clone().upcast::<gtk::Widget>() } else { text.clone().upcast() };
     let compose_window = window.clone();
     let send_button = send.clone();
-    send.connect_clicked(move |button| {
-        let buffer = text.buffer();
-        let body_text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
-        let account = &accounts[(from.selected() as usize).min(accounts.len() - 1)];
-        let mut draft = Draft {
-            account_id: account.id.clone(),
-            to: parse_addresses(&to_entry.text()),
-            cc: parse_addresses(&cc_entry.text()),
-            bcc: parse_addresses(&bcc_entry.text()),
-            subject: subject_entry.text().to_string(),
-            body_text,
-            body_html: None,
-            in_reply_to_email_id: reply_to.clone(),
-            attachments: vec![],
-            from: None,
-        };
-        if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
-            toasts.add_toast(adw::Toast::new("Ajoutez un destinataire"));
-            return;
-        }
-        button.set_sensitive(false);
-        let (button, toasts, window, paths) = (button.clone(), toasts.clone(), window.clone(), attachments.borrow().clone());
-        glib::spawn_future_local(async move {
-            // Through the server's uploads in both modes, so local and remote behave the same.
-            let client = client();
-            let uploaded = gio::spawn_blocking(move || {
-                paths
-                    .iter()
-                    .map(|path| {
-                        let filename = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        let (kind, _) = gio::content_type_guess(Some(&filename), None);
-                        let mime_type = gio::content_type_get_mime_type(&kind).map(|m| m.to_string()).unwrap_or_else(|| "application/octet-stream".into());
-                        client.upload(path).map(|path| OutgoingAttachment { path, filename, mime_type })
-                    })
-                    .collect::<Result<Vec<_>, String>>()
-            })
-            .await
-            .unwrap_or_else(|_| Err("envoi interrompu".into()));
-            let result = match uploaded {
-                Ok(files) => {
-                    draft.attachments = files;
-                    rpc::<()>("send", json!([draft])).await
-                }
-                Err(error) => Err(error),
+    // `None`: now, with UNDO_SECONDS to take it back; `Some(ms)`: at that time.
+    let do_send: Rc<dyn Fn(Option<i64>)> = Rc::new({
+        let (button, pending) = (send.clone(), pending.clone());
+        move |send_at: Option<i64>| {
+            let buffer = text.buffer();
+            let body_text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
+            let account = &accounts[(from.selected() as usize).min(accounts.len() - 1)];
+            let mut draft = Draft {
+                account_id: account.id.clone(),
+                to: parse_addresses(&to_entry.text()),
+                cc: parse_addresses(&cc_entry.text()),
+                bcc: parse_addresses(&bcc_entry.text()),
+                subject: subject_entry.text().to_string(),
+                body_text,
+                body_html: None,
+                in_reply_to_email_id: reply_to.clone(),
+                attachments: vec![],
+                from: None,
             };
-            match result {
-                Ok(()) => {
-                    window.close();
-                    toast("Message envoyé");
-                }
-                Err(error) => {
-                    toasts.add_toast(adw::Toast::new(&format!("Envoi impossible : {error}")));
-                    button.set_sensitive(true);
-                }
+            if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
+                toasts.add_toast(adw::Toast::new("Ajoutez un destinataire"));
+                return;
             }
-        });
+            button.set_sensitive(false);
+            let (button, toasts, window, pending, paths) = (button.clone(), toasts.clone(), window.clone(), pending.clone(), attachments.borrow().clone());
+            glib::spawn_future_local(async move {
+                // Through the server's uploads in both modes, so local and remote behave the same.
+                let router = client();
+                let backend = router.owner(&draft.account_id);
+                let (account_id, at) = (draft.account_id.clone(), send_at.unwrap_or_else(|| now_ms() + UNDO_HOLD_MS));
+                let result = gio::spawn_blocking(move || {
+                    draft.attachments = paths
+                        .iter()
+                        .map(|path| {
+                            let filename = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                            let (kind, _) = gio::content_type_guess(Some(&filename), None);
+                            let mime_type = gio::content_type_get_mime_type(&kind).map(|m| m.to_string()).unwrap_or_else(|| "application/octet-stream".into());
+                            router.upload(&account_id, path).map(|path| OutgoingAttachment { path, filename, mime_type })
+                        })
+                        .collect::<Result<Vec<_>, String>>()?;
+                    router.call_on::<String>(backend, "sendLater", json!([draft, at]))
+                })
+                .await
+                .unwrap_or_else(|_| Err("envoi interrompu".into()));
+                let id = match result {
+                    Ok(id) => id,
+                    Err(error) => {
+                        toasts.add_toast(adw::Toast::new(&format!("Envoi impossible : {error}")));
+                        button.set_sensitive(true);
+                        return;
+                    }
+                };
+                if let Some(at) = send_at {
+                    window.close();
+                    toast(&format!("Envoi programmé : {}", reader::date(at as f64, true)));
+                    glib::spawn_future_local(crate::refresh_sidebar());
+                    return;
+                }
+                let left = Rc::new(std::cell::Cell::new(UNDO_SECONDS));
+                pending.set_title(&format!("Envoi dans {UNDO_SECONDS} s…"));
+                pending.set_revealed(true);
+                let undone = Rc::new(std::cell::Cell::new(false));
+                let handler = pending.connect_button_clicked({
+                    let (undone, button, window) = (undone.clone(), button.clone(), window.clone());
+                    move |banner| {
+                        undone.set(true);
+                        banner.set_revealed(false);
+                        let (id, button, window) = (id.clone(), button.clone(), window.clone());
+                        glib::spawn_future_local(async move {
+                            let router = client();
+                            let cancelled = gio::spawn_blocking(move || router.call_on::<bool>(backend, "cancelSend", json!([id]))).await;
+                            if matches!(cancelled, Ok(Ok(true))) {
+                                button.set_sensitive(true);
+                            } else {
+                                window.close();
+                                toast("Trop tard : le message est parti");
+                            }
+                        });
+                    }
+                });
+                let mut handler = Some(handler);
+                glib::timeout_add_seconds_local(1, move || {
+                    if undone.get() {
+                        if let Some(handler) = handler.take() {
+                            pending.disconnect(handler);
+                        }
+                        return glib::ControlFlow::Break;
+                    }
+                    left.set(left.get() - 1);
+                    if left.get() == 0 {
+                        window.close();
+                        toast("Message envoyé");
+                        return glib::ControlFlow::Break;
+                    }
+                    pending.set_title(&format!("Envoi dans {} s…", left.get()));
+                    glib::ControlFlow::Continue
+                });
+            });
+        }
     });
+    send.connect_clicked({
+        let do_send = do_send.clone();
+        move |_| do_send(None)
+    });
+    schedule.set_popover(Some(&schedule_popover(do_send)));
     // Ctrl+Entrée or Ctrl+Maj+D sends, from any field.
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);

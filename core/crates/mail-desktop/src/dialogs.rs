@@ -2,7 +2,7 @@
 //! passwords, preferences.
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -11,6 +11,7 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::api::{self, Settings};
+use crate::backends::Backend;
 use crate::{refresh_sidebar, rpc, toast, ui, vault};
 
 pub(crate) fn host(url: &str) -> String {
@@ -38,7 +39,7 @@ pub async fn choose_mode(parent: &gtk::Widget, current: &Settings, signed_out: b
         .build();
     dialog.set_extra_child(Some(&entry));
     // First launch and lost sessions need an answer.
-    if Settings::load().is_some() && !signed_out {
+    if Settings::without_secrets().is_some() && !signed_out {
         dialog.add_response("cancel", "Annuler");
     }
     dialog.add_response("local", "Sur cet ordinateur");
@@ -166,7 +167,9 @@ pub fn ask_password(account: Account) {
         dialog.add_response("save", "Enregistrer");
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("save"));
-        if dialog.choose_future(Some(&ui.window)).await == "save" {
+        // Over the settings window when asked from there.
+        let parent: gtk::Widget = crate::settings::window().map_or_else(|| ui.window.clone().upcast(), |w| w.upcast());
+        if dialog.choose_future(Some(&parent)).await == "save" {
             match rpc::<()>("updatePassword", json!([account.id, entry.text().as_str()])).await {
                 Ok(()) => {
                     toast("Mot de passe enregistré");
@@ -200,18 +203,172 @@ fn fill(host: &adw::EntryRow, port: &adw::EntryRow, security: &adw::ComboRow, en
 const IMAP_HINT: &str = "IMAP laisse vos mails chez votre fournisseur, identiques sur tous vos appareils.";
 const POP3_HINT: &str = "POP3 télécharge votre boîte de réception dans Open Mailbox. Dossiers, marques et déplacements ne sont pas renvoyés au fournisseur.";
 
-/// Address and password; servers detected (`discover`), editable before adding.
+/// A provider of the web app's list (src/features/accounts/providers.ts).
+struct Provider {
+    id: &'static str,
+    name: &'static str,
+    logo: Option<&'static [u8]>,
+    /// `(imap, smtp, smtp port, pop3)`; `None`: found from the address (`discover`).
+    servers: Option<(&'static str, &'static str, u16, Option<&'static str>)>,
+    /// Only app passwords work in mail apps: where to make one.
+    app_password: Option<&'static str>,
+    /// The servers differ between customers (OVHcloud's bigger offers): shown to edit.
+    editable: bool,
+}
+
+const fn provider(id: &'static str, name: &'static str, logo: Option<&'static [u8]>, servers: Option<(&'static str, &'static str, u16, Option<&'static str>)>) -> Provider {
+    Provider { id, name, logo, servers, app_password: None, editable: false }
+}
+
+const PROVIDERS: &[Provider] = &[
+    Provider {
+        app_password: Some("https://support.google.com/accounts/answer/185833"),
+        ..provider("gmail", "Google", Some(include_bytes!("brands/gmail.svg")), Some(("imap.gmail.com", "smtp.gmail.com", 465, None)))
+    },
+    Provider {
+        app_password: Some("https://support.apple.com/102654"),
+        ..provider("icloud", "iCloud", Some(include_bytes!("brands/icloud.svg")), Some(("imap.mail.me.com", "smtp.mail.me.com", 587, None)))
+    },
+    // ponytail: password sign-in only, as on the web; Microsoft mostly refuses it until OAuth.
+    provider(
+        "microsoft",
+        "Microsoft",
+        Some(include_bytes!("brands/microsoft.svg")),
+        Some(("outlook.office365.com", "smtp-mail.outlook.com", 587, Some("outlook.office365.com"))),
+    ),
+    provider("ovhcloud", "OVHcloud", Some(include_bytes!("brands/ovhcloud.svg")), None),
+    provider("ionos", "IONOS", Some(include_bytes!("brands/ionos.svg")), Some(("imap.ionos.fr", "smtp.ionos.fr", 465, None))),
+    Provider {
+        app_password: Some("https://help.yahoo.com/kb/SLN15241.html"),
+        ..provider("yahoo", "Yahoo", Some(include_bytes!("brands/yahoo.svg")), Some(("imap.mail.yahoo.com", "smtp.mail.yahoo.com", 465, None)))
+    },
+    provider("other", "Autre", None, None),
+];
+
+const OVH_LOGO: Option<&[u8]> = Some(include_bytes!("brands/ovhcloud.svg"));
+const OVH_OFFERS: &[Provider] = &[
+    provider("mxplan", "MX Plan", OVH_LOGO, Some(("ssl0.ovh.net", "ssl0.ovh.net", 465, Some("ssl0.ovh.net")))),
+    Provider { editable: true, ..provider("emailpro", "Email Pro", OVH_LOGO, Some(("pro1.mail.ovh.net", "pro1.mail.ovh.net", 587, Some("pro1.mail.ovh.net")))) },
+    Provider { editable: true, ..provider("exchange", "Hosted Exchange", OVH_LOGO, Some(("ex5.mail.ovh.net", "ex5.mail.ovh.net", 587, Some("ex5.mail.ovh.net")))) },
+    Provider { editable: true, ..provider("zimbra", "Zimbra", OVH_LOGO, Some(("imap.mail.ovh.net", "smtp.mail.ovh.net", 465, Some("pop.mail.ovh.net")))) },
+];
+
+impl Provider {
+    fn config(&self) -> Option<ServerConfig> {
+        let (imap, smtp, smtp_port, pop3) = self.servers?;
+        let tls = |host: &str, port| ServerEndpoint { host: host.into(), port, security: Security::Tls };
+        Some(ServerConfig {
+            imap: tls(imap, 993),
+            smtp: ServerEndpoint { security: if smtp_port == 587 { Security::StartTls } else { Security::Tls }, ..tls(smtp, smtp_port) },
+            pop3: pop3.map(|host| tls(host, 995)),
+            username: String::new(),
+        })
+    }
+
+    /// The tile shown before the name: the brand's mark, else a server.
+    fn mark(&self) -> gtk::Widget {
+        let texture = self.logo.and_then(|svg| gdk::Texture::from_bytes(&glib::Bytes::from_static(svg)).ok());
+        match texture {
+            Some(texture) => gtk::Image::builder().paintable(&texture).pixel_size(32).build().upcast(),
+            None => gtk::Image::builder().icon_name("network-server-symbolic").pixel_size(20).width_request(32).css_classes(["omb-provider-tile"]).build().upcast(),
+        }
+    }
+}
+
+/// A list of providers to pick from, as a page.
+fn provider_page(title: &str, footer: &str, providers: &'static [Provider], pick: Rc<dyn Fn(&'static Provider)>) -> adw::NavigationPage {
+    let group = adw::PreferencesGroup::builder().description(footer).build();
+    for provider in providers {
+        let row = adw::ActionRow::builder().title(provider.name).activatable(true).build();
+        if provider.id == "other" {
+            row.set_subtitle("IMAP et SMTP");
+        }
+        row.add_prefix(&provider.mark());
+        row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        let pick = pick.clone();
+        row.connect_activated(move |_| pick(provider));
+        group.add(&row);
+    }
+    let page = adw::PreferencesPage::new();
+    page.add(&group);
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&page));
+    adw::NavigationPage::builder().title(title).child(&view).build()
+}
+
+/// As on the web: the provider first, then the address and password; servers known or detected
+/// (`discover`), editable before adding. Signed in to a server, the account can also stay here.
 pub fn add_account(window: &adw::ApplicationWindow) {
     let dialog = adw::Dialog::builder().title("Ajouter un compte").content_width(480).content_height(640).build();
+    let navigation = adw::NavigationView::new();
+    let pick: Rc<dyn Fn(&'static Provider)> = {
+        let (navigation, dialog, window) = (navigation.clone(), dialog.clone(), window.clone());
+        Rc::new(move |provider: &'static Provider| {
+            if provider.id == "ovhcloud" {
+                let (stack, dialog, window) = (navigation.clone(), dialog.clone(), window.clone());
+                let offer: Rc<dyn Fn(&'static Provider)> = Rc::new(move |offer| stack.push(&account_form(&window, &dialog, offer)));
+                let hint = "L'offre est indiquée dans l'espace client OVHcloud, rubrique Web Cloud, E-mails.";
+                navigation.push(&provider_page("Votre offre OVHcloud", hint, OVH_OFFERS, offer));
+            } else {
+                navigation.push(&account_form(&window, &dialog, provider));
+            }
+        })
+    };
+    navigation.add(&provider_page("Ajouter un compte", "Tout compte IMAP et SMTP peut être ajouté avec Autre.", PROVIDERS, pick));
+    dialog.set_child(Some(&navigation));
+    dialog.present(Some(window));
+}
+
+/// The sign-in page of one provider.
+fn account_form(window: &adw::ApplicationWindow, dialog: &adw::Dialog, provider: &'static Provider) -> adw::NavigationPage {
+    let title = match provider.id {
+        "other" => "Compte de messagerie".to_owned(),
+        _ if OVH_OFFERS.iter().any(|offer| offer.id == provider.id) => "Compte OVHcloud".to_owned(),
+        _ => format!("Compte {}", provider.name),
+    };
     let toasts = adw::ToastOverlay::new();
     let page = adw::PreferencesPage::new();
-    let identity = adw::PreferencesGroup::builder().description("Le mot de passe reste dans Open Mailbox (sur cet ordinateur ou sur votre serveur).").build();
+    let remote = crate::client().is_remote();
+    let privacy = if remote {
+        "Votre mot de passe reste dans Open Mailbox, à l'endroit choisi ci-dessous, et n'est envoyé qu'à vos serveurs de messagerie."
+    } else {
+        "Votre mot de passe reste sur cet ordinateur et n'est envoyé qu'à vos serveurs de messagerie."
+    };
+    let identity = adw::PreferencesGroup::builder().description(privacy).build();
     let email = adw::EntryRow::builder().title("Adresse e-mail").build();
-    let name = adw::EntryRow::builder().title("Nom affiché").build();
-    let password = adw::PasswordEntryRow::builder().title("Mot de passe").build();
+    let name = adw::EntryRow::builder().title("Nom (affiché aux destinataires)").build();
+    let password = adw::PasswordEntryRow::builder().title(if provider.app_password.is_some() { "Mot de passe d'application" } else { "Mot de passe" }).build();
     identity.add(&email);
     identity.add(&name);
     identity.add(&password);
+    let help = provider.app_password.map(|link| {
+        let group = adw::PreferencesGroup::builder()
+            .description(format!("{} n'accepte que les mots de passe d'application dans les applications de messagerie.", provider.name))
+            .build();
+        let row = adw::ActionRow::builder().title("Créer un mot de passe d'application").activatable(true).build();
+        row.add_suffix(&gtk::Image::from_icon_name("adw-external-link-symbolic"));
+        row.connect_activated(move |_| api::open_externally(link));
+        group.add(&row);
+        group
+    });
+    // Signed in to a server: where the account (and its password) is kept.
+    let storage = adw::PreferencesGroup::builder().title("Emplacement").visible(remote).build();
+    let place = adw::ComboRow::builder()
+        .title("Garder le compte")
+        .model(&gtk::StringList::new(&["Sur le serveur Open Mailbox", "Sur cet ordinateur"]))
+        .build();
+    let server_name = api::Settings::without_secrets().unwrap_or_default().server.map(|server| host(&server)).unwrap_or_default();
+    let describe = move |place: &adw::ComboRow| {
+        place.set_subtitle(&if place.selected() == 1 {
+            "Seulement sur cet ordinateur ; vos autres appareils ne le verront pas.".to_owned()
+        } else {
+            format!("Sur {server_name} : le même dans la version web et sur vos autres ordinateurs.")
+        });
+    };
+    describe(&place);
+    place.connect_selected_notify(describe);
+    storage.add(&place);
     let servers = adw::PreferencesGroup::builder().title("Serveurs").visible(false).build();
     let username = adw::EntryRow::builder().title("Identifiant").build();
     let imap_host = adw::EntryRow::builder().title("Serveur IMAP").build();
@@ -229,7 +386,13 @@ pub fn add_account(window: &adw::ApplicationWindow) {
     let leave = adw::SwitchRow::builder().title("Laisser les messages sur le serveur").visible(false).build();
     receiving.add(&mode);
     receiving.add(&leave);
-    let discovered: Rc<RefCell<Option<ServerConfig>>> = Rc::default();
+    let discovered: Rc<RefCell<Option<ServerConfig>>> = Rc::new(RefCell::new(provider.config()));
+    if let Some(config) = provider.config() {
+        fill(&imap_host, &imap_port, &imap_security, &config.imap);
+        fill(&smtp_host, &smtp_port, &smtp_security, &config.smtp);
+        servers.set_visible(provider.editable);
+        receiving.set_visible(provider.editable);
+    }
     {
         let (receiving, leave, discovered) = (receiving.clone(), leave.clone(), discovered.clone());
         let (imap_host, imap_port, imap_security) = (imap_host.clone(), imap_port.clone(), imap_security.clone());
@@ -256,10 +419,29 @@ pub fn add_account(window: &adw::ApplicationWindow) {
             fill(&imap_host, &imap_port, &imap_security, &other);
         });
     }
-    let button = gtk::Button::builder().label("Continuer").css_classes(["suggested-action", "pill"]).halign(gtk::Align::Center).margin_top(12).build();
+    let manual = gtk::Button::builder().label("Configurer les serveurs manuellement").css_classes(["flat"]).halign(gtk::Align::Center).visible(!servers.is_visible()).build();
+    {
+        let (servers, receiving, username, email) = (servers.clone(), receiving.clone(), username.clone(), email.clone());
+        manual.connect_clicked(move |manual| {
+            if username.text().is_empty() {
+                username.set_text(email.text().trim());
+            }
+            servers.set_visible(true);
+            receiving.set_visible(true);
+            manual.set_visible(false);
+        });
+    }
+    let button = gtk::Button::builder().label("Se connecter").css_classes(["suggested-action", "pill"]).halign(gtk::Align::Center).margin_top(12).build();
     let actions = adw::PreferencesGroup::new();
-    actions.add(&button);
+    let buttons = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+    buttons.append(&button);
+    buttons.append(&manual);
+    actions.add(&buttons);
     page.add(&identity);
+    if let Some(help) = &help {
+        page.add(help);
+    }
+    page.add(&storage);
     page.add(&receiving);
     page.add(&servers);
     page.add(&actions);
@@ -267,23 +449,27 @@ pub fn add_account(window: &adw::ApplicationWindow) {
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&page));
     toasts.set_child(Some(&view));
-    dialog.set_child(Some(&toasts));
 
-    let close = dialog.clone();
+    let (close, window, page_toasts) = (dialog.clone(), window.clone(), toasts.clone());
     button.connect_clicked(move |button| {
         let address = email.text().trim().to_owned();
         if !address.contains('@') {
             toasts.add_toast(adw::Toast::new("Adresse e-mail invalide"));
             return;
         }
+        if password.text().is_empty() {
+            toasts.add_toast(adw::Toast::new("Saisissez le mot de passe"));
+            return;
+        }
         button.set_sensitive(false);
-        let (button, toasts, close) = (button.clone(), toasts.clone(), close.clone());
-        let (name, password, servers, username) = (name.clone(), password.clone(), servers.clone(), username.clone());
-        let (receiving, mode, leave, discovered) = (receiving.clone(), mode.clone(), leave.clone(), discovered.clone());
+        let (button, toasts, close, window) = (button.clone(), toasts.clone(), close.clone(), window.clone());
+        let (name, password, servers, username, manual) = (name.clone(), password.clone(), servers.clone(), username.clone(), manual.clone());
+        let (receiving, mode, leave, discovered, place) = (receiving.clone(), mode.clone(), leave.clone(), discovered.clone(), place.clone());
         let (imap_host, imap_port, imap_security) = (imap_host.clone(), imap_port.clone(), imap_security.clone());
         let (smtp_host, smtp_port, smtp_security) = (smtp_host.clone(), smtp_port.clone(), smtp_security.clone());
         glib::spawn_future_local(async move {
-            if !servers.is_visible() {
+            if discovered.borrow().is_none() && !servers.is_visible() {
+                button.set_label("Recherche des réglages du serveur…");
                 match rpc::<ServerConfig>("discover", json!([address])).await {
                     Ok(config) => {
                         fill(&imap_host, &imap_port, &imap_security, &config.imap);
@@ -294,29 +480,48 @@ pub fn add_account(window: &adw::ApplicationWindow) {
                     Err(_) => {
                         username.set_text(&address);
                         toasts.add_toast(adw::Toast::new("Serveurs non trouvés : saisissez-les"));
+                        servers.set_visible(true);
+                        receiving.set_visible(true);
+                        manual.set_visible(false);
+                        button.set_label("Se connecter");
+                        button.set_sensitive(true);
+                        return;
                     }
                 }
-                servers.set_visible(true);
-                receiving.set_visible(true);
-                button.set_label("Ajouter le compte");
-                button.set_sensitive(true);
-                return;
             }
             let (Some(imap), Some(smtp)) = (endpoint(&imap_host, &imap_port, &imap_security), endpoint(&smtp_host, &smtp_port, &smtp_security)) else {
                 toasts.add_toast(adw::Toast::new("Port invalide"));
+                button.set_label("Se connecter");
                 button.set_sensitive(true);
                 return;
             };
+            button.set_label(&format!("Connexion à {}…", imap.host));
             let display_name = name.text().trim().to_owned();
+            let login = username.text().trim().to_owned();
             let config = AccountConfig {
                 display_name: if display_name.is_empty() { address.clone() } else { display_name },
+                username: if login.is_empty() { address.clone() } else { login },
                 email: address,
-                username: username.text().trim().to_owned(),
                 imap,
                 smtp,
             };
             let pop3 = (mode.selected() == 1).then(|| Pop3Options { leave_on_server: leave.is_active() });
-            match rpc::<Account>("addAccount", json!([config, password.text().as_str(), pop3])).await {
+            let here = remote && place.selected() == 1;
+            let router = crate::client();
+            if here && !router.has_local() {
+                match crate::open_local(&window).await {
+                    Some(local) => router.set_local(local),
+                    None => {
+                        button.set_label("Se connecter");
+                        button.set_sensitive(true);
+                        return;
+                    }
+                }
+            }
+            let backend = if here { Backend::Local } else { Backend::Primary };
+            let args = json!([config, password.text().as_str(), pop3]);
+            let added = gio::spawn_blocking(move || router.call_on::<Account>(backend, "addAccount", args)).await.unwrap_or_else(|_| Err("erreur interne".into()));
+            match added {
                 Ok(account) => {
                     close.close();
                     toast(&format!("{} ajouté", account.email));
@@ -325,12 +530,13 @@ pub fn add_account(window: &adw::ApplicationWindow) {
                 }
                 Err(error) => {
                     toasts.add_toast(adw::Toast::builder().title(format!("Ajout impossible : {error}")).timeout(6).build());
+                    button.set_label("Se connecter");
                     button.set_sensitive(true);
                 }
             }
         });
     });
-    dialog.present(Some(window));
+    adw::NavigationPage::builder().title(title).child(&page_toasts).build()
 }
 
 fn passphrase_entry(placeholder: &str) -> gtk::PasswordEntry {
@@ -509,12 +715,29 @@ async fn with_vault(change: impl FnOnce(&std::path::Path, &mut mail_crypto::Vaul
 }
 
 /// Accounts, where the mail lives and, on this computer, the vault.
-pub fn preferences(window: &adw::ApplicationWindow) -> adw::PreferencesDialog {
-    let dialog = adw::PreferencesDialog::new();
-    let general = adw::PreferencesPage::builder().title("Général").icon_name("preferences-system-symbolic").build();
+/// The settings window, on the page named `show` (accounts, servers, security, devices, ai, about).
+pub fn preferences(window: &adw::ApplicationWindow, show: &str) -> adw::Window {
+    // A window of its own: what the main window does meanwhile (sync, refreshes) leaves it open.
+    crate::settings::close_open();
+    let dialog = adw::Window::builder().title("Réglages").default_width(920).default_height(640).transient_for(window).build();
+    let mut pages = vec![];
+    let general = adw::PreferencesPage::builder().name("accounts").title("Comptes").icon_name("mail-unread-symbolic").build();
+    // Signed in to a server: say where these accounts come from, and how to leave it.
+    if let Some(server) = Settings::without_secrets().and_then(|s| s.server).filter(|_| crate::client().is_remote()) {
+        let origin = adw::PreferencesGroup::builder()
+            .title(format!("Serveur Open Mailbox · {}", host(&server)))
+            .description("Les comptes marqués « Serveur » viennent de ce serveur : les changer ici les change aussi dans la version web et sur vos autres appareils.")
+            .build();
+        let row = adw::ActionRow::builder().title("Connecté").subtitle(host(&server)).build();
+        row.add_suffix(&crate::settings::button("Réglages du serveur…", None, "win.preferences-servers", &dialog));
+        row.add_suffix(&crate::settings::button("Se déconnecter", Some("destructive-action"), "win.logout", &dialog));
+        origin.add(&row);
+        general.add(&origin);
+    }
     let accounts = ui().accounts.borrow().clone();
     for account in accounts {
         let group = adw::PreferencesGroup::builder().title(&account.email).build();
+        group.set_header_suffix(Some(&crate::settings::place_pill(&account.id)));
         let name = adw::EntryRow::builder().title("Nom affiché").text(&account.display_name).show_apply_button(true).build();
         let id = account.id.clone();
         name.connect_apply(move |row| {
@@ -580,22 +803,11 @@ pub fn preferences(window: &adw::ApplicationWindow) -> adw::PreferencesDialog {
     });
     more.add(&add);
     general.add(&more);
-    let storage = adw::PreferencesGroup::builder().title("Stockage").build();
-    let place = Settings::load().unwrap_or_default().server.map(|server| format!("Serveur {}", host(&server))).unwrap_or_else(|| "Sur cet ordinateur".into());
-    let mode = adw::ActionRow::builder().title("Où sont mes mails").subtitle(&place).build();
-    let change = gtk::Button::builder().label("Changer…").valign(gtk::Align::Center).build();
-    let (parent, main) = (dialog.clone(), window.clone());
-    change.connect_clicked(move |_| {
-        parent.close();
-        let _ = WidgetExt::activate_action(&main, "win.mode", None);
-    });
-    mode.add_suffix(&change);
-    storage.add(&mode);
-    general.add(&storage);
-    dialog.add(&general);
+    pages.push(general);
+    pages.push(crate::settings::servers_page(&dialog));
 
     if !crate::client().is_remote() && vault::OPEN.get().is_none() {
-        let security = adw::PreferencesPage::builder().title("Sécurité").icon_name("channel-secure-symbolic").build();
+        let security = adw::PreferencesPage::builder().name("security").title("Sécurité").icon_name("channel-secure-symbolic").build();
         let group = adw::PreferencesGroup::builder()
             .title("Chiffrement")
             .description("Vos mails et vos mots de passe sont stockés sans phrase de passe sur cet ordinateur.")
@@ -610,10 +822,10 @@ pub fn preferences(window: &adw::ApplicationWindow) -> adw::PreferencesDialog {
         row.add_suffix(&enable);
         group.add(&row);
         security.add(&group);
-        dialog.add(&security);
+        pages.push(security);
     }
     if vault::OPEN.get().is_some() {
-        let security = adw::PreferencesPage::builder().title("Sécurité").icon_name("channel-secure-symbolic").build();
+        let security = adw::PreferencesPage::builder().name("security").title("Sécurité").icon_name("channel-secure-symbolic").build();
         let group = adw::PreferencesGroup::builder()
             .title("Chiffrement")
             .description("Vos mails et vos mots de passe sont chiffrés sur cet ordinateur.")
@@ -676,9 +888,16 @@ pub fn preferences(window: &adw::ApplicationWindow) -> adw::PreferencesDialog {
         disable.add_suffix(&button);
         group.add(&disable);
         security.add(&group);
-        dialog.add(&security);
+        pages.push(security);
     }
-    dialog.add(&crate::devices::page());
-    dialog.present(Some(window));
+    pages.push(crate::settings::notifications_page());
+    pages.push(crate::settings::reading_page());
+    pages.push(crate::settings::blocked_page());
+    pages.push(crate::settings::appearance_page());
+    pages.push(crate::devices::page());
+    pages.push(crate::settings::ai_page(&dialog));
+    pages.push(crate::settings::about_page());
+    crate::settings::assemble(&dialog, pages, show);
+    dialog.present();
     dialog
 }

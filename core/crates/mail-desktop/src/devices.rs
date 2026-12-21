@@ -41,7 +41,7 @@ fn state_path() -> std::path::PathBuf {
 
 fn place() -> String {
     let client = crate::client();
-    if client.is_remote() { client.base.clone() } else { "local".into() }
+    if client.is_remote() { client.primary.base.clone() } else { "local".into() }
 }
 
 impl State {
@@ -228,7 +228,7 @@ fn run() -> Result<Option<(ChainStatus, bool)>, String> {
     local.retain(|key, _| managed(key));
     let pending: HashSet<String> = state.pending.iter().cloned().collect();
     let (push, keys) = plan(&previous, &local, &remote, &pending);
-    let (failed, changed) = apply(&client, &keys, &remote, &accounts);
+    let (failed, changed) = apply(&client.primary, &keys, &remote, &accounts);
     state.pending = failed;
     // The server is a chain member: it publishes its accounts with the passwords it holds.
     client.call::<serde_json::Value>("syncPublishAccounts", json!([]))?;
@@ -519,7 +519,9 @@ pub async fn welcome() {
     dialog.set_close_response("close");
     match dialog.choose_future(Some(&window)).await.as_str() {
         "add" => crate::dialogs::add_account(&window),
-        "restore" => crate::dialogs::preferences(&window).set_visible_page_name("devices"),
+        "restore" => {
+            crate::dialogs::preferences(&window, "devices");
+        }
         _ => {}
     }
 }

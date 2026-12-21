@@ -31,7 +31,7 @@ pub fn data_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("openmailbox")
 }
 
-fn settings_path() -> PathBuf {
+pub(crate) fn settings_path() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".config"))
@@ -70,6 +70,9 @@ pub struct Settings {
 
 /// Returned when the server no longer accepts our credentials: sign in again.
 pub const SIGNED_OUT: &str = "Session expirée : reconnectez-vous au serveur";
+/// The server or its sign-in provider cannot be reached (no network yet after a wake-up, DNS,
+/// outage): the session is kept and the next request tries again.
+pub const OFFLINE: &str = "Serveur injoignable : nouvel essai dès que le réseau revient";
 
 const KEYRING_ATTRS: [(&str, &str); 2] = [("application", "fr.croci.openmailbox"), ("kind", "oidc-refresh-token")];
 
@@ -122,6 +125,15 @@ fn keyring_set(token: Option<&str>) -> bool {
 }
 
 impl Settings {
+    /// The saved settings without the keyring (instant, safe on the main loop): which server,
+    /// how, but no refresh token. `None` on first launch.
+    pub fn without_secrets() -> Option<Settings> {
+        let mut settings: Settings = serde_json::from_slice(&std::fs::read(settings_path()).ok()?).ok()?;
+        settings.refresh_token = None;
+        settings.session_token = None;
+        Some(settings)
+    }
+
     /// `None` on first launch.
     pub fn load() -> Option<Settings> {
         let mut settings: Settings = serde_json::from_slice(&std::fs::read(settings_path()).ok()?).ok()?;
@@ -208,17 +220,20 @@ fn read_error(mut response: Response) -> String {
     }
 }
 
-fn token_request(token_endpoint: &str, form: &[(&str, &str)]) -> Result<Tokens, String> {
+/// The error says whether the provider refused the grant (`true`: sign in again) or could not
+/// be reached or answered (`false`: try later, the refresh token is still good).
+fn token_request(token_endpoint: &str, form: &[(&str, &str)]) -> Result<Tokens, (bool, String)> {
     let mut response = agent(Some(Duration::from_secs(30)))
         .post(token_endpoint)
         .send_form(form.iter().copied())
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(read_error(response));
+        .map_err(|e| (false, e.to_string()))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err((status.is_client_error() && status != 429, read_error(response)));
     }
-    let body: Value = response.body_mut().read_json().map_err(|e| e.to_string())?;
+    let body: Value = response.body_mut().read_json().map_err(|e| (false, e.to_string()))?;
     Ok(Tokens {
-        access: Secret::new(body["access_token"].as_str().ok_or("no access_token")?.to_owned()),
+        access: Secret::new(body["access_token"].as_str().ok_or((false, "no access_token".to_owned()))?.to_owned()),
         refresh: body["refresh_token"].as_str().map(|t| Secret::new(t.to_owned())),
         expires: Instant::now() + Duration::from_secs(body["expires_in"].as_u64().unwrap_or(300)),
     })
@@ -299,6 +314,14 @@ impl Client {
         };
         let mut tokens = tokens.lock().unwrap();
         if force_refresh || tokens.expires < Instant::now() + Duration::from_secs(30) {
+            // The keyring may not have been ready at launch (session just opened): ask it again.
+            if tokens.refresh.is_none() {
+                let settings = Settings::load().unwrap_or_default();
+                if settings.keyring_unread {
+                    return Err("Trousseau de clés pas encore disponible : nouvel essai dans un instant".into());
+                }
+                tokens.refresh = settings.refresh_token.map(Secret::new);
+            }
             let refresh = tokens.refresh.clone().ok_or_else(|| {
                 eprintln!("no refresh token (keyring unreadable or never saved)");
                 SIGNED_OUT
@@ -307,9 +330,9 @@ impl Client {
                 token_endpoint,
                 &[("grant_type", "refresh_token"), ("refresh_token", &*refresh), ("client_id", client_id)],
             )
-            .map_err(|error| {
+            .map_err(|(refused, error)| {
                 eprintln!("token refresh failed: {error}");
-                SIGNED_OUT.to_owned()
+                if refused { SIGNED_OUT } else { OFFLINE }.to_owned()
             })?;
             if fresh.refresh.is_some() && fresh.refresh != tokens.refresh {
                 let mut settings = Settings::load().unwrap_or_default();
@@ -322,6 +345,40 @@ impl Client {
         Ok(("authorization", Secret::new(format!("Bearer {}", *tokens.access))))
     }
 
+    /// The header and claims of the current OIDC access token (public parts, not verified).
+    fn token_parts(&self) -> Option<(Value, Value, usize)> {
+        let Auth::Oidc { tokens, .. } = &self.auth else { return None };
+        let access = tokens.lock().unwrap().access.clone();
+        let decode = |part: Option<&str>| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(part.unwrap_or_default().trim_end_matches('='))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .unwrap_or_default()
+        };
+        let mut parts = access.split('.');
+        Some((decode(parts.next()), decode(parts.next()), access.split('.').count()))
+    }
+
+    /// Who is signed in, as the provider names them (OIDC); `None` for a server session.
+    pub fn identity(&self) -> Option<String> {
+        let (_, claims, _) = self.token_parts()?;
+        ["email", "preferred_username", "name", "sub"].iter().find_map(|key| claims[key].as_str().map(str::to_owned))
+    }
+
+    pub fn is_oidc(&self) -> bool {
+        matches!(self.auth, Auth::Oidc { .. })
+    }
+
+    /// The access token's public header and issuer/audience, for the log (no signature, no secret).
+    fn token_summary(&self) -> String {
+        let Some((header, claims, count)) = self.token_parts() else { return "session".into() };
+        format!(
+            "kid {} alg {} iss {} aud {}, {} parts",
+            header["kid"], header["alg"], claims["iss"], claims["aud"], count
+        )
+    }
+
     /// Sends with the credentials, once more with a refreshed token after a 401.
     fn request(&self, send: impl Fn(&str, &str) -> Result<Response, ureq::Error>) -> Result<Response, String> {
         let (name, value) = self.auth_header(false)?;
@@ -331,7 +388,7 @@ impl Client {
             response = send(name, &value).map_err(|e| e.to_string())?;
         }
         if response.status() == 401 && self.is_remote() {
-            eprintln!("server refused the session: {}", read_error(response));
+            eprintln!("server refused the session: {} (token {})", read_error(response), self.token_summary());
             return Err(SIGNED_OUT.into());
         }
         Ok(response)
@@ -343,7 +400,8 @@ impl Client {
         if !response.status().is_success() {
             return Err(read_error(response));
         }
-        response.body_mut().read_json().map_err(|e| e.to_string())
+        let body = response.body_mut().with_config().limit(64 << 20).read_to_string().map_err(|e| e.to_string())?;
+        parse_reply(&body)
     }
 
     /// A public image through the server's proxy (`/api/image`); `None` when there is none.
@@ -406,11 +464,16 @@ impl Client {
     pub fn events(self: std::sync::Arc<Self>, sender: async_channel::Sender<CoreEvent>) {
         std::thread::spawn(move || {
             let streaming = agent(None);
+            let mut lost = false;
             while !sender.is_closed() {
                 let url = format!("{}/api/events", self.base);
                 if let Ok(response) = self.request(|name, value| streaming.get(&url).header(name, value).call())
                     && response.status().is_success()
                 {
+                    // Back after a cut (sleep, network): what changed meanwhile is fetched again.
+                    if std::mem::take(&mut lost) && sender.send_blocking(CoreEvent::AccountsChanged).is_err() {
+                        return;
+                    }
                     for line in BufReader::new(response.into_body().into_reader()).lines() {
                         let Ok(line) = line else { break };
                         if let Some(event) = line.strip_prefix("data:").and_then(|data| serde_json::from_str(data.trim()).ok())
@@ -420,6 +483,7 @@ impl Client {
                         }
                     }
                 }
+                lost = true;
                 std::thread::sleep(Duration::from_secs(5));
             }
         });
@@ -550,7 +614,8 @@ pub fn oidc_login(server: &str, issuer: &str, client_id: &str) -> Result<Setting
             ("client_id", client_id),
             ("code_verifier", &*verifier),
         ],
-    )?;
+    )
+    .map_err(|(_, error)| error)?;
     Ok(Settings {
         server: Some(server.to_owned()),
         session_token: None,
@@ -601,21 +666,37 @@ fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, String> 
     }
 }
 
-/// What the browser shows once back from the sign-in: the web app's look (src/theme.ts).
+/// What the browser shows once back from the sign-in: the app icon, a badge that pops in.
 fn callback_page(ok: bool) -> String {
+    let logo = base64::engine::general_purpose::STANDARD.encode(include_bytes!("logo.png"));
     let (color, mark, title, text) = if ok {
-        ("#34c759", "M15 25l7 7 13-15", "Connexion réussie", "Vous pouvez fermer cet onglet et revenir à Open Mailbox.")
+        ("#34c759", "M7 12.5l3.2 3.2L17 9", "Connexion réussie", "Vous pouvez fermer cet onglet et revenir à Open Mailbox.")
     } else {
-        ("#d32f2f", "M17 17l16 16M33 17L17 33", "La connexion a échoué", "Revenez à Open Mailbox pour réessayer.")
+        ("#ff3b30", "M8.5 8.5l7 7M15.5 8.5l-7 7", "La connexion a échoué", "Revenez à Open Mailbox pour réessayer.")
     };
     format!(
-        "<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Open Mailbox — {title}</title>\
-         <style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f2f7;color:#1a1a1a;font:15px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif}}\
-         main{{background:#fff;border-radius:18px;padding:40px 36px;max-width:360px;text-align:center;box-shadow:0 8px 32px #0000001a}}\
-         svg{{display:block;margin:0 auto 18px}}h1{{font-size:22px;margin:0 0 8px}}p{{margin:0;color:#555}}.brand{{margin-top:26px;font-size:13px;color:#888}}\
-         @media(prefers-color-scheme:dark){{body{{background:#000;color:#f1f1f1}}main{{background:#1c1c1e}}p{{color:#aaa}}}}</style>\
-         <main><svg width=64 height=64 viewBox=\"0 0 50 50\"><circle cx=25 cy=25 r=24 fill=\"{color}\"/><path d=\"{mark}\" fill=none stroke=#fff stroke-width=4.5 stroke-linecap=round stroke-linejoin=round/></svg>\
-         <h1>{title}</h1><p>{text}</p><p class=brand>Open Mailbox</p></main>"
+        "<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Open Mailbox</title>\
+         <link rel=icon href=\"data:image/png;base64,{logo}\">\
+         <style>\
+         body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#fff;color:#1d1d1f;\
+         font:17px/1.4 -apple-system,BlinkMacSystemFont,'SF Pro Text','Inter','Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased}}\
+         main{{text-align:center;padding:24px}}\
+         .icon{{position:relative;width:112px;height:112px;margin:0 auto 28px;animation:pop .7s cubic-bezier(.34,1.56,.64,1) both}}\
+         .icon img{{width:100%;height:100%;filter:drop-shadow(0 10px 24px rgba(0,122,255,.28))}}\
+         .badge{{position:absolute;right:-6px;bottom:-6px;width:40px;height:40px;border-radius:50%;background:{color};\
+         box-shadow:0 0 0 4px #fff;animation:pop .5s .45s cubic-bezier(.34,1.56,.64,1) both}}\
+         .badge path{{stroke-dasharray:20;stroke-dashoffset:20;animation:draw .35s .8s ease-out forwards}}\
+         h1{{font-size:28px;font-weight:600;letter-spacing:-.02em;margin:0 0 8px;animation:rise .6s .25s ease-out both}}\
+         p{{margin:0;color:#86868b;animation:rise .6s .35s ease-out both}}\
+         @keyframes pop{{from{{transform:scale(.4);opacity:0}}to{{transform:none;opacity:1}}}}\
+         @keyframes rise{{from{{transform:translateY(8px);opacity:0}}to{{transform:none;opacity:1}}}}\
+         @keyframes draw{{to{{stroke-dashoffset:0}}}}\
+         @media(prefers-color-scheme:dark){{body{{background:#000;color:#f5f5f7}}.badge{{box-shadow:0 0 0 4px #000}}}}\
+         @media(prefers-reduced-motion:reduce){{*{{animation:none!important}}.badge path{{stroke-dashoffset:0}}}}\
+         </style>\
+         <main><div class=icon><img src=\"data:image/png;base64,{logo}\" alt=\"\">\
+         <svg class=badge viewBox=\"0 0 24 24\"><path d=\"{mark}\" fill=none stroke=#fff stroke-width=2.6 stroke-linecap=round stroke-linejoin=round/></svg></div>\
+         <h1>{title}</h1><p>{text}</p></main>"
     )
 }
 
@@ -710,5 +791,27 @@ mod tests {
         assert_eq!(attachment_name("inline; filename*=UTF-8''..%2F..%2Fetc").as_deref(), None);
         assert_eq!(attachment_name("inline; filename*=UTF-8''a%2Fb").as_deref(), Some("a_b"));
         assert_eq!(attachment_name("inline").as_deref(), None);
+    }
+}
+
+/// The server's JSON reply. A web page in its place is the anti-bot check (CrowdSec captcha) in
+/// front of the server, which an app cannot pass.
+fn parse_reply<T: DeserializeOwned>(body: &str) -> Result<T, String> {
+    serde_json::from_str(body).map_err(|error| {
+        if body.trim_start().starts_with('<') {
+            "Le pare-feu du serveur demande une vérification anti-robot : ouvrez le site dans un navigateur, ou attendez qu'elle expire".into()
+        } else {
+            format!("Réponse illisible du serveur ({error})")
+        }
+    })
+}
+
+#[cfg(test)]
+mod reply_tests {
+    #[test]
+    fn a_web_page_in_place_of_json_is_the_anti_bot_check() {
+        assert_eq!(super::parse_reply::<Vec<u8>>("[1,2]").unwrap(), vec![1, 2]);
+        assert!(super::parse_reply::<Vec<u8>>("<!DOCTYPE html><html>captcha").unwrap_err().contains("anti-robot"));
+        assert!(super::parse_reply::<Vec<u8>>("").unwrap_err().contains("illisible"));
     }
 }

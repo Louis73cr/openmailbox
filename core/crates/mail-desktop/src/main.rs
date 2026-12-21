@@ -3,14 +3,16 @@
 
 mod api;
 mod avatars;
+mod backends;
 mod compose;
 mod devices;
 mod dialogs;
 mod reader;
+mod settings;
 mod vault;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -27,9 +29,9 @@ const APP_ID: &str = "fr.croci.openmailbox";
 /// Secret meaning "the password the server keeps" (mail-web).
 const STORED_SECRET: &str = "\u{0}stored";
 
-static CLIENT: OnceLock<Arc<Client>> = OnceLock::new();
+static CLIENT: OnceLock<Arc<backends::Router>> = OnceLock::new();
 
-pub fn client() -> Arc<Client> {
+pub fn client() -> Arc<backends::Router> {
     CLIENT.get().expect("client").clone()
 }
 
@@ -156,6 +158,8 @@ pub struct Ui {
     accounts: RefCell<Vec<Account>>,
     open: RefCell<Option<Open>>,
     remote_allowed: RefCell<HashSet<String>>,
+    /// Lists the user left, by email id (the reader's banners).
+    unsubscribed: RefCell<std::collections::HashMap<String, UnsubscribeStatus>>,
     syncing: RefCell<HashSet<String>>,
     failing: RefCell<HashSet<String>>,
     prompting: RefCell<HashSet<String>>,
@@ -163,29 +167,76 @@ pub struct Ui {
 }
 
 thread_local! {
-    static UI: OnceCell<Rc<Ui>> = const { OnceCell::new() };
+    /// Never dropped: dropping the window's widgets in the thread-local destructor emitted
+    /// selection signals whose handlers reached for this dead cell (abort at quit).
+    static UI: OnceCell<std::mem::ManuallyDrop<Rc<Ui>>> = const { OnceCell::new() };
+    /// The last toast and when: a burst of failing requests (no network) shows it once.
+    static LAST_TOAST: RefCell<Option<(String, std::time::Instant)>> = const { RefCell::new(None) };
     static SIGNED_OUT: Cell<bool> = const { Cell::new(false) };
+    /// New-mail notifications still shown by GNOME: the Ubuntu dock counts them on the icon.
+    static NOTIFIED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The server does not know `scheduledSends` (not updated yet).
+    static NO_OUTBOX: Cell<bool> = const { Cell::new(false) };
+    /// Sidebar sections folded by the user ("favorites" or an account id), kept across refreshes.
+    // ponytail: in memory only, every section opens again at launch; save it in settings if wanted.
+    static COLLAPSED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 pub fn ui() -> Rc<Ui> {
-    UI.with(|cell| cell.get().expect("ui").clone())
+    UI.with(|cell| Rc::clone(cell.get().expect("ui")))
+}
+
+/// Shows `toast` in place of the one on screen: toasts otherwise queue up behind each other, and
+/// libadwaita stops their countdown while the window is unfocused or the pointer is over them.
+pub fn show_toast(overlay: &adw::ToastOverlay, toast: adw::Toast) {
+    thread_local! {
+        static SHOWN: RefCell<Option<adw::Toast>> = const { RefCell::new(None) };
+    }
+    SHOWN.with(|shown| {
+        if let Some(previous) = shown.replace(Some(toast.clone())) {
+            previous.dismiss();
+        }
+    });
+    let seconds = toast.timeout().max(1);
+    let weak = toast.downgrade();
+    glib::timeout_add_seconds_local_once(seconds + 1, move || {
+        if let Some(toast) = weak.upgrade() {
+            toast.dismiss();
+        }
+    });
+    overlay.add_toast(toast);
 }
 
 pub fn toast(message: &str) {
+    let repeated = LAST_TOAST.with(|last| {
+        let mut last = last.borrow_mut();
+        let repeated = last.as_ref().is_some_and(|(text, at)| text == message && at.elapsed() < Duration::from_secs(15));
+        if !repeated {
+            *last = Some((message.to_owned(), std::time::Instant::now()));
+        }
+        repeated
+    });
+    if repeated {
+        return;
+    }
+    if let Some(toasts) = settings::toasts() {
+        toasts.add_toast(adw::Toast::builder().title(message).timeout(4).build());
+        return;
+    }
     UI.with(|cell| {
         if let Some(ui) = cell.get() {
-            ui.toasts.add_toast(adw::Toast::builder().title(message).timeout(4).build());
+            show_toast(&ui.toasts, adw::Toast::builder().title(message).timeout(4).build());
         }
     });
 }
 
-/// Restarts the app once it has quit (mode or server changed).
+static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Restarts the app once it has quit (mode or server changed): `main` execs itself after `run`,
+/// once this process no longer holds the app's D-Bus name (a child spawned at shutdown found it
+/// still taken and failed to register).
 fn restart(app: &adw::Application) {
-    app.connect_shutdown(|_| {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).spawn();
-        }
-    });
+    RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
     app.quit();
 }
 
@@ -195,7 +246,7 @@ fn signed_out() {
     }
     let ui = crate::ui();
     glib::spawn_future_local(async move {
-        let current = Settings::load().unwrap_or_default();
+        let current = Settings::without_secrets().unwrap_or_default();
         let mut settings = None;
         while settings.is_none() {
             settings = dialogs::choose_mode(ui.window.upcast_ref(), &current, true).await;
@@ -203,6 +254,51 @@ fn signed_out() {
         settings.unwrap().save();
         restart(&ui.app);
     });
+}
+
+/// A spinner and a title: what the window shows while something loads.
+fn loading_page(title: &str) -> adw::StatusPage {
+    let busy = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).halign(gtk::Align::Center).build();
+    adw::StatusPage::builder().title(title).child(&busy).build()
+}
+
+/// This computer's mail, the vault unlocked first when encryption is on; `None`: give up.
+pub(crate) async fn open_local(window: &adw::ApplicationWindow) -> Option<Client> {
+    // Encryption is opt-in (Préférences → Sécurité).
+    let mut keys = None;
+    if vault::exists(&api::data_dir()) {
+        let Some(vault) = dialogs::unlock_vault(window.upcast_ref()).await else {
+            return None;
+        };
+        let dir = api::data_dir();
+        let vault = if vault::disable_requested(&dir) {
+            match gio::spawn_blocking(move || (vault::disable(&dir, &vault), vault)).await {
+                Ok((Ok(()), _)) => None,
+                Ok((Err(error), vault)) => {
+                    dialogs::alert(window.upcast_ref(), "Le chiffrement reste activé", &format!("Vos mails n'ont pas pu être déchiffrés : {error}")).await;
+                    Some(vault)
+                }
+                Err(_) => {
+                    return None;
+                }
+            }
+        } else {
+            Some(vault)
+        };
+        if let Some(vault) = vault {
+            keys = Some(vault::keys(&vault));
+            let _ = vault::OPEN.set(std::sync::Mutex::new(vault));
+        }
+    }
+    window.set_content(Some(&loading_page("Ouverture de vos mails…")));
+    let opened = gio::spawn_blocking(move || Client::local(keys.as_ref().map(|(database, secrets)| (&**database, &**secrets))));
+    match opened.await.unwrap_or_else(|_| Err("erreur interne".into())) {
+        Ok(client) => Some(client),
+        Err(error) => {
+            dialogs::alert(window.upcast_ref(), "Impossible d'ouvrir vos mails", &error).await;
+            None
+        }
+    }
 }
 
 fn main() -> glib::ExitCode {
@@ -221,10 +317,18 @@ fn main() -> glib::ExitCode {
             .width_request(720)
             .height_request(500)
             .build();
+        window.set_content(Some(&loading_page("Ouverture d'Open Mailbox…")));
+        // Looking at the app clears its notifications (and so the dock's counter).
+        window.connect_is_active_notify(|window| {
+            if window.is_active() {
+                withdraw_notifications();
+            }
+        });
         window.present();
         let app = app.clone();
         glib::spawn_future_local(async move {
-            let mut settings = Settings::load();
+            // The keyring can take seconds right after the session opens: not on the main loop.
+            let mut settings = gio::spawn_blocking(Settings::load).await.ok().flatten();
             while settings.is_none() {
                 settings = dialogs::choose_mode(window.upcast_ref(), &Settings::default(), false).await;
                 if let Some(settings) = &settings {
@@ -241,55 +345,36 @@ fn main() -> glib::ExitCode {
                         return;
                     }
                 },
-                None => {
-                    // Encryption is opt-in (Préférences → Sécurité).
-                    let mut keys = None;
-                    if vault::exists(&api::data_dir()) {
-                        let Some(vault) = dialogs::unlock_vault(window.upcast_ref()).await else {
-                            app.quit();
-                            return;
-                        };
-                        let dir = api::data_dir();
-                        let vault = if vault::disable_requested(&dir) {
-                            match gio::spawn_blocking(move || (vault::disable(&dir, &vault), vault)).await {
-                                Ok((Ok(()), _)) => None,
-                                Ok((Err(error), vault)) => {
-                                    dialogs::alert(window.upcast_ref(), "Le chiffrement reste activé", &format!("Vos mails n'ont pas pu être déchiffrés : {error}")).await;
-                                    Some(vault)
-                                }
-                                Err(_) => {
-                                    app.quit();
-                                    return;
-                                }
-                            }
-                        } else {
-                            Some(vault)
-                        };
-                        if let Some(vault) = vault {
-                            keys = Some(vault::keys(&vault));
-                            let _ = vault::OPEN.set(std::sync::Mutex::new(vault));
-                        }
+                None => match open_local(&window).await {
+                    Some(client) => client,
+                    None => {
+                        app.quit();
+                        return;
                     }
-                    let busy = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).build();
-                    window.set_content(Some(&adw::StatusPage::builder().title("Ouverture de vos mails…").child(&busy).build()));
-                    let opened = gio::spawn_blocking(move || Client::local(keys.as_ref().map(|(database, secrets)| (&**database, &**secrets))));
-                    match opened.await.unwrap_or_else(|_| Err("erreur interne".into())) {
-                        Ok(client) => client,
-                        Err(error) => {
-                            dialogs::alert(window.upcast_ref(), "Impossible d'ouvrir vos mails", &error).await;
-                            app.quit();
-                            return;
-                        }
-                    }
-                }
+                },
             };
-            let _ = CLIENT.set(Arc::new(client));
+            let remote = client.is_remote();
+            let _ = CLIENT.set(Arc::new(backends::Router::new(client)));
+            // Signed in to a server, the accounts kept on this computer show up too.
+            if remote && api::data_dir().join(api::LOCAL_USER).join("mail").exists()
+                && let Some(local) = open_local(&window).await
+            {
+                crate::client().set_local(local);
+            }
             build(&app, window);
             start();
         });
     });
     app.connect_startup(shortcuts);
-    app.run()
+    let code = app.run();
+    if RESTART.load(std::sync::atomic::Ordering::Relaxed) {
+        drop(app);
+        if let Ok(exe) = std::env::current_exe() {
+            use std::os::unix::process::CommandExt;
+            eprintln!("restart failed: {}", std::process::Command::new(exe).exec());
+        }
+    }
+    code
 }
 
 /// Mail-app shortcuts; the single-key ones (like the web desktop) are in `build`.
@@ -350,33 +435,28 @@ fn load_style() {
 
 fn build(app: &adw::Application, window: adw::ApplicationWindow) {
     load_style();
+    settings::apply_theme();
     adw::StyleManager::default().connect_dark_notify(|_| load_style());
     // Sidebar: favorites, then each account's folders.
     let sidebar = gtk::ListBox::builder().css_classes(["omb-sidebar"]).build();
     let sidebar_header = adw::HeaderBar::builder().show_end_title_buttons(false).title_widget(&gtk::Label::new(None)).build();
-    let menu = gio::Menu::new();
-    menu.append(Some("Préférences"), Some("win.preferences"));
-    menu.append(Some("Ajouter un compte…"), Some("win.add-account"));
-    menu.append(Some("Où sont mes mails…"), Some("win.mode"));
-    if client().is_remote() {
-        menu.append(Some("Se déconnecter du serveur"), Some("win.logout"));
-    }
-    sidebar_header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).tooltip_text("Menu").build());
+    sidebar_header.pack_end(&icon_button("emblem-system-symbolic", "Réglages (Ctrl+,)", "win.preferences"));
     sidebar_header.pack_start(&icon_button("list-add-symbolic", "Ajouter un compte", "win.add-account"));
     sidebar_header.pack_start(&icon_button("view-refresh-symbolic", "Relever le courrier (Ctrl+Maj+N)", "win.sync"));
     let sidebar_view = adw::ToolbarView::new();
     sidebar_view.add_top_bar(&sidebar_header);
     sidebar_view.set_content(Some(&gtk::ScrolledWindow::builder().child(&sidebar).hscrollbar_policy(gtk::PolicyType::Never).build()));
 
-    // One toolbar over the list and the reader, like a desktop mail app.
+    // A toolbar over the list and one over the reader: the divider between them runs to the top.
     let list_title = adw::WindowTitle::new("Boîte de réception", "");
     let spinner = gtk::Spinner::new();
-    let header = adw::HeaderBar::builder().title_widget(&gtk::Label::new(None)).build();
-    header.pack_start(&list_title);
-    header.pack_start(&spinner);
-    header.pack_start(&icon_button("mail-message-new-symbolic", "Nouveau message (Ctrl+N)", "win.compose"));
+    let list_header = adw::HeaderBar::builder().show_end_title_buttons(false).title_widget(&gtk::Label::new(None)).build();
+    list_header.pack_start(&list_title);
+    list_header.pack_start(&spinner);
+    list_header.pack_end(&icon_button("mail-message-new-symbolic", "Nouveau message (Ctrl+N)", "win.compose"));
+    let header = adw::HeaderBar::builder().show_start_title_buttons(false).title_widget(&gtk::Label::new(None)).build();
     let search = gtk::SearchEntry::builder().placeholder_text("Rechercher").width_chars(18).build();
-    let flag_button = icon_button("non-starred-symbolic", "Suivre (Ctrl+Maj+L)", "win.flag");
+    let flag_button = icon_button("non-starred-symbolic", "Important (Ctrl+Maj+L)", "win.flag");
     let move_button = gtk::MenuButton::builder().icon_name("folder-symbolic").tooltip_text("Déplacer vers").build();
     move_button.set_create_popup_func(|button| button.set_menu_model(Some(&move_menu())));
     header.pack_end(&search);
@@ -446,6 +526,7 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         }
     });
     let list_view = adw::ToolbarView::new();
+    list_view.add_top_bar(&list_header);
     list_view.add_top_bar(&search_scope);
     list_view.add_top_bar(&categories);
     list_view.set_content(Some(&list_scroller));
@@ -455,16 +536,17 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
     let reader_stack = gtk::Stack::new();
     let empty_page = adw::StatusPage::builder().icon_name("mail-read-symbolic").title("Aucun message sélectionné").build();
     reader_stack.add_named(&empty_page, Some("empty"));
+    reader_stack.add_named(&loading_page("Chargement du message…"), Some("loading"));
     reader_stack.add_named(&reader, Some("thread"));
 
-    let inner = gtk::Paned::builder().start_child(&list_view).end_child(&reader_stack).position(440).shrink_start_child(false).shrink_end_child(false).build();
-    let main_view = adw::ToolbarView::new();
-    main_view.add_top_bar(&header);
-    main_view.set_content(Some(&inner));
-    let outer = gtk::Paned::builder().start_child(&sidebar_view).end_child(&main_view).position(260).shrink_start_child(false).shrink_end_child(false).build();
+    let reader_view = adw::ToolbarView::new();
+    reader_view.add_top_bar(&header);
+    reader_view.set_content(Some(&reader_stack));
+    let inner = gtk::Paned::builder().start_child(&list_view).end_child(&reader_view).position(440).shrink_start_child(false).shrink_end_child(false).build();
+    let outer = gtk::Paned::builder().start_child(&sidebar_view).end_child(&inner).position(260).shrink_start_child(false).shrink_end_child(false).build();
     sidebar_view.set_width_request(200);
     list_view.set_width_request(320);
-    reader_stack.set_width_request(360);
+    reader_view.set_width_request(360);
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&outer));
     window.set_content(Some(&toasts));
@@ -499,13 +581,14 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         accounts: RefCell::default(),
         open: RefCell::default(),
         remote_allowed: RefCell::default(),
+        unsubscribed: RefCell::default(),
         syncing: RefCell::default(),
         failing: RefCell::default(),
         prompting: RefCell::default(),
         refresh_pending: Cell::new(false),
     });
     UI.with(|cell| {
-        let _ = cell.set(state);
+        let _ = cell.set(std::mem::ManuallyDrop::new(state));
     });
 
     sidebar.connect_row_selected(|_, row| {
@@ -551,7 +634,7 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
     search.connect_stop_search(|entry| entry.set_text(""));
     adw::StyleManager::default().connect_dark_notify(|_| render());
 
-    let actions: [(&str, fn()); 18] = [
+    let actions: [(&str, fn()); 19] = [
         ("compose", || compose_with(compose::Kind::New, "")),
         ("reply", || compose_with(compose::Kind::Reply, "")),
         ("reply-all", || compose_with(compose::Kind::ReplyAll, "")),
@@ -568,13 +651,16 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         }),
         ("select-all", || ui().list.select_all()),
         ("preferences", || {
-            dialogs::preferences(&ui().window);
+            dialogs::preferences(&ui().window, "accounts");
         }),
         ("add-account", || dialogs::add_account(&ui().window)),
+        ("preferences-servers", || {
+            dialogs::preferences(&ui().window, "servers");
+        }),
         ("mode", || {
             glib::spawn_future_local(async {
                 let ui = crate::ui();
-                let current = Settings::load().unwrap_or_default();
+                let current = Settings::without_secrets().unwrap_or_default();
                 if let Some(settings) = dialogs::choose_mode(ui.window.upcast_ref(), &current, false).await {
                     settings.save();
                     restart(&ui.app);
@@ -585,11 +671,16 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
             let ui = crate::ui();
             let client = client();
             glib::spawn_future_local(async move {
-                let _ = gio::spawn_blocking(move || client.logout()).await;
-                let mut settings = Settings::load().unwrap_or_default();
-                settings.session_token = None;
-                settings.refresh_token = None;
-                settings.save();
+                let _ = gio::spawn_blocking(move || {
+                    client.logout();
+                    let mut settings = Settings::load().unwrap_or_default();
+                    settings.session_token = None;
+                    settings.refresh_token = None;
+                    settings.save(); // also takes the refresh token out of the keyring
+                    // Next launch asks again where the mail is, instead of "session expirée".
+                    let _ = std::fs::remove_file(api::settings_path());
+                })
+                .await;
                 restart(&ui.app);
             });
         }),
@@ -608,7 +699,14 @@ fn build(app: &adw::Application, window: adw::ApplicationWindow) {
         window.add_action(&action);
     }
     // Folder actions from the menus (the parameter is a mailbox or account id).
-    let targeted: [(&str, fn(String)); 4] = [
+    let targeted: [(&str, fn(String)); 6] = [
+        ("new-folder", |account_id| settings::new_folder(account_id, None)),
+        ("new-subfolder", |mailbox_id| {
+            let account = ui().mailboxes.borrow().iter().find(|m| m.id == mailbox_id).map(|m| m.account_id.clone());
+            if let Some(account_id) = account {
+                settings::new_folder(account_id, Some(mailbox_id));
+            }
+        }),
         ("move-to", |mailbox_id| move_selected(Destination::Mailbox { mailbox_id })),
         ("sync-account", |account_id| act("syncNow", json!([account_id]))),
         ("load-older", |mailbox_id| act("loadOlder", json!([mailbox_id]))),
@@ -709,6 +807,7 @@ fn selection_changed() {
             0 => "Aucun message sélectionné".to_owned(),
             count => format!("{count} messages sélectionnés"),
         });
+        ui.empty_page.set_description(ui.accounts.borrow().is_empty().then_some("Ajoutez un compte mail avec le bouton + ou depuis le menu."));
         ui.reader_stack.set_visible_child_name("empty");
     }
     update_actions();
@@ -783,7 +882,7 @@ fn message_menu() -> gio::Menu {
     menu.append_section(None, &section(&[("Ouvrir dans une fenêtre", "win.open-window")]));
     menu.append_section(None, &section(&[("Répondre", "win.reply"), ("Répondre à tous", "win.reply-all"), ("Transférer", "win.forward")]));
     let read = if selected.iter().any(|item| item.unread) { "Marquer comme lu" } else { "Marquer comme non lu" };
-    let flag = if selected.iter().all(|item| item.flagged) { "Ne plus suivre" } else { "Suivre" };
+    let flag = if selected.iter().all(|item| item.flagged) { "Retirer des importants" } else { "Marquer comme important" };
     menu.append_section(None, &section(&[(read, "win.unread"), (flag, "win.flag")]));
     let moves = section(&[("Archiver", "win.archive"), ("Indésirable", "win.junk"), ("Supprimer", "win.delete")]);
     moves.insert_submenu(0, Some("Déplacer vers"), &move_menu());
@@ -801,6 +900,31 @@ fn on_context_click(row: &gtk::ListBoxRow, menu: impl Fn() -> gio::Menu + 'stati
         }
     });
     row.add_controller(click);
+}
+
+/// A click on a section heading folds or unfolds its rows.
+fn collapsible(header: &gtk::ListBoxRow, chevron: &gtk::Image, key: String, rows: Vec<gtk::ListBoxRow>) {
+    let apply = {
+        let chevron = chevron.clone();
+        move |collapsed: bool| {
+            chevron.set_icon_name(Some(if collapsed { "pan-end-symbolic" } else { "pan-down-symbolic" }));
+            rows.iter().for_each(|row| row.set_visible(!collapsed));
+        }
+    };
+    apply(COLLAPSED.with(|set| set.borrow().contains(&key)));
+    let click = gtk::GestureClick::builder().button(gdk::BUTTON_PRIMARY).build();
+    click.connect_released(move |_, _, _, _| {
+        let collapsed = COLLAPSED.with(|set| {
+            let mut set = set.borrow_mut();
+            if !set.remove(&key) {
+                set.insert(key.clone());
+            }
+            set.contains(&key)
+        });
+        apply(collapsed);
+    });
+    header.add_controller(click);
+    header.set_cursor_from_name(Some("pointer"));
 }
 
 /// Messages dragged from the list onto this sidebar row go there.
@@ -849,10 +973,16 @@ fn start() {
         glib::spawn_future_local(async {
             let Ok(found) = rpc::<Vec<NewMessage>>("checkNewMail", json!([5000])).await else { return };
             let ui = crate::ui();
+            let prefs = settings::prefs();
             for message in found {
-                let notification = gio::Notification::new(&reader::sender(&message.email));
+                if !prefs.notifications || prefs.silenced.contains(&message.email.account_id) {
+                    continue;
+                }
+                let notification = gio::Notification::new(&reader::sender_with_address(&message.email));
                 notification.set_body(message.email.subject.as_deref());
-                ui.app.send_notification(Some(&format!("mail-{}", message.email.id)), &notification);
+                let id = format!("mail-{}", message.email.id);
+                ui.app.send_notification(Some(&id), &notification);
+                NOTIFIED.with_borrow_mut(|ids| ids.push(id));
             }
         });
         glib::ControlFlow::Continue
@@ -896,7 +1026,9 @@ fn schedule_refresh() {
     if ui.refresh_pending.replace(true) {
         return;
     }
-    glib::timeout_add_local_once(Duration::from_millis(300), || {
+    // Longer while syncing: a big sync would otherwise redraw the list for every batch of mails.
+    let delay = if ui.syncing.borrow().is_empty() { 300 } else { 1500 };
+    glib::timeout_add_local_once(Duration::from_millis(delay), || {
         let ui = crate::ui();
         ui.refresh_pending.set(false);
         glib::spawn_future_local(refresh_sidebar());
@@ -907,13 +1039,49 @@ fn schedule_refresh() {
     });
 }
 
+fn withdraw_notifications() {
+    let Some(app) = gio::Application::default() else { return };
+    for id in NOTIFIED.take() {
+        app.withdraw_notification(&id);
+    }
+}
+
+/// The dock badge: the inbox unread total, through the Unity launcher API that the Ubuntu dock reads.
+/// Without it the dock counts the app's pending notifications instead (one per new mail seen while it ran).
+fn set_launcher_count(count: u32) {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
+    let props = glib::VariantDict::new(None);
+    props.insert("count", i64::from(count));
+    props.insert("count-visible", count > 0);
+    let args = glib::Variant::tuple_from_iter([format!("application://{APP_ID}.desktop").to_variant(), props.end()]);
+    let _ = bus.emit_signal(None, "/fr/croci/openmailbox", "com.canonical.Unity.LauncherEntry", "Update", Some(&args));
+}
+
 pub async fn refresh_sidebar() {
     let (Ok(accounts), Ok(mailboxes)) = (rpc::<Vec<Account>>("listAccounts", json!([])).await, rpc::<Vec<Mailbox>>("listMailboxes", json!([null])).await)
     else {
         return;
     };
+    // Messages waiting for their time: a click lists them, each can be called back.
+    // An older server has no outbox: asked once, then left alone (each miss is a 404 that the
+    // server's anti-scan counts).
+    let scheduled = if NO_OUTBOX.get() {
+        vec![]
+    } else {
+        rpc::<Vec<ScheduledSend>>("scheduledSends", json!([])).await.unwrap_or_else(|_| {
+            NO_OUTBOX.set(true);
+            vec![]
+        })
+    };
+    // No await below: the rows are replaced within one frame (an await here showed a half-empty
+    // sidebar for a network round trip, and let two refreshes interleave).
     let ui = crate::ui();
     let sidebar = &ui.sidebar;
+    let scroll = sidebar.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>().map(|scroller| {
+        let adjustment = scroller.vadjustment();
+        let value = adjustment.value();
+        (adjustment, value)
+    });
     while let Some(row) = sidebar.row_at_index(0) {
         sidebar.remove(&row);
     }
@@ -931,7 +1099,7 @@ pub async fn refresh_sidebar() {
         }
         gtk::ListBoxRow::builder().child(&line).build()
     };
-    let heading = |label: &str, tooltip: &str, color: Option<u32>| {
+    let heading = |label: &str, tooltip: &str, color: Option<u32>, place: Option<&str>| {
         let line = gtk::Box::builder().spacing(6).build();
         if let Some(color) = color {
             let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["omb-dot"]).build();
@@ -947,34 +1115,62 @@ pub async fn refresh_sidebar() {
                 .tooltip_text(tooltip)
                 .build(),
         );
-        gtk::ListBoxRow::builder().child(&line).css_classes(["omb-section"]).selectable(false).activatable(false).build()
+        if let Some(place) = place {
+            line.append(&gtk::Label::builder().label(place).css_classes(["omb-place"]).build());
+        }
+        let chevron = gtk::Image::builder().pixel_size(12).css_classes(["omb-chevron"]).build();
+        line.append(&chevron);
+        (gtk::ListBoxRow::builder().child(&line).css_classes(["omb-section"]).selectable(false).activatable(false).build(), chevron)
     };
-    sidebar.append(&heading("Favoris", "", None));
+    let (favorites, chevron) = heading("Favoris", "", None, None);
+    sidebar.append(&favorites);
     places.push(None);
+    let mut section = vec![];
     let unread: u32 = mailboxes.iter().filter(|m| matches!(m.role, Some(MailboxRole::Inbox))).map(|m| m.unread_count).sum();
+    set_launcher_count(unread);
+    if unread == 0 {
+        withdraw_notifications();
+    }
     for (icon, label, count, place) in [
         ("mail-unread-symbolic", "Boîte de réception", unread, Place::Unified),
         ("media-record-symbolic", "Non lus", unread, Place::Unread),
-        ("starred-symbolic", "Suivis", 0, Place::Flagged),
+        ("starred-symbolic", "Importants", 0, Place::Flagged),
     ] {
         let row = row(icon, label, count, 0);
         if matches!(place, Place::Unified) {
             on_drop(&row, Destination::Inbox);
         }
         sidebar.append(&row);
+        section.push(row);
         places.push(Some(place));
     }
+    if !scheduled.is_empty() {
+        let row = row("alarm-symbolic", "Envois programmés", scheduled.len() as u32, 0);
+        row.set_selectable(false);
+        let click = gtk::GestureClick::new();
+        click.connect_released(move |_, _, _, _| scheduled_dialog(scheduled.clone()));
+        row.add_controller(click);
+        sidebar.append(&row);
+        section.push(row);
+        places.push(None);
+    }
+    collapsible(&favorites, &chevron, "favorites".into(), section);
     for account in &accounts {
-        let header = heading(if account.display_name.is_empty() { &account.email } else { &account.display_name }, &account.email, Some(account.color));
+        // Next to a server, where each account is kept.
+        let router = client();
+        let place = router.has_local().then(|| if router.owner(&account.id) == backends::Backend::Local { "CET ORDINATEUR" } else { "SERVEUR" });
+        let (header, chevron) = heading(if account.display_name.is_empty() { &account.email } else { &account.display_name }, &account.email, Some(account.color), place);
         let id = account.id.clone();
         on_context_click(&header, move || {
             let menu = gio::Menu::new();
             menu.append_item(&menu_item("Relever le courrier", "win.sync-account", &id));
+            menu.append_item(&menu_item("Nouveau dossier…", "win.new-folder", &id));
             menu.append(Some("Réglages des comptes…"), Some("win.preferences"));
             menu
         });
         sidebar.append(&header);
         places.push(None);
+        let mut section = vec![];
         for mailbox in mailboxes.iter().filter(|m| m.account_id == account.id && m.selectable) {
             let icon = match mailbox.role {
                 Some(MailboxRole::Inbox) => "mail-unread-symbolic",
@@ -994,12 +1190,15 @@ pub async fn refresh_sidebar() {
                 let menu = gio::Menu::new();
                 menu.append_item(&menu_item("Tout marquer comme lu", "win.mark-all-read", &id));
                 menu.append_item(&menu_item("Charger les messages plus anciens", "win.load-older", &id));
+                menu.append_item(&menu_item("Nouveau sous-dossier…", "win.new-subfolder", &id));
                 menu.append_item(&menu_item("Relever le courrier", "win.sync-account", &account_id));
                 menu
             });
             sidebar.append(&row);
+            section.push(row);
             places.push(Some(Place::Mailbox(mailbox.clone())));
         }
+        collapsible(&header, &chevron, account.id.clone(), section);
     }
     let current = ui.place.borrow().clone();
     let index = places.iter().position(|place| place.as_ref().is_some_and(|p| p.same(&current))).unwrap_or(1);
@@ -1008,6 +1207,46 @@ pub async fn refresh_sidebar() {
     *ui.mailboxes.borrow_mut() = mailboxes;
     ui.empty_page.set_description(ui.accounts.borrow().is_empty().then_some("Ajoutez un compte mail avec le bouton + ou depuis le menu."));
     sidebar.select_row(sidebar.row_at_index(index as i32).as_ref());
+    if let Some((adjustment, value)) = scroll {
+        glib::idle_add_local_once(move || adjustment.set_value(value));
+    }
+}
+
+/// The scheduled sends, soonest first, each with "Annuler l'envoi".
+fn scheduled_dialog(sends: Vec<ScheduledSend>) {
+    let dialog = adw::Dialog::builder().title("Envois programmés").content_width(480).build();
+    let group = adw::PreferencesGroup::new();
+    for send in sends {
+        let row = adw::ActionRow::builder()
+            .title(send.subject.as_deref().filter(|s| !s.is_empty()).unwrap_or("(sans objet)"))
+            .subtitle(format!("{} · à {}", reader::date(send.send_at, true), send.recipients.join(", ")))
+            .build();
+        let cancel = gtk::Button::builder().label("Annuler l'envoi").valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
+        let (id, line, list) = (send.id.clone(), row.clone(), group.clone());
+        cancel.connect_clicked(move |_| {
+            let (id, line, list) = (id.clone(), line.clone(), list.clone());
+            glib::spawn_future_local(async move {
+                match rpc::<bool>("cancelSend", json!([id])).await {
+                    Ok(true) => {
+                        list.remove(&line);
+                        toast("Envoi annulé");
+                        glib::spawn_future_local(refresh_sidebar());
+                    }
+                    Ok(false) => toast("Trop tard : le message est parti"),
+                    Err(error) => toast(&error),
+                }
+            });
+        });
+        row.add_suffix(&cancel);
+        group.add(&row);
+    }
+    let page = adw::PreferencesPage::new();
+    page.add(&group);
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&page));
+    dialog.set_child(Some(&view));
+    dialog.present(Some(&ui().window));
 }
 
 fn select_place(place: Place) {
@@ -1015,7 +1254,7 @@ fn select_place(place: Place) {
     let (title, subtitle) = match &place {
         Place::Unified => ("Boîte de réception".to_owned(), "Tous les comptes".to_owned()),
         Place::Unread => ("Non lus".to_owned(), "Tous les comptes".to_owned()),
-        Place::Flagged => ("Suivis".to_owned(), "Tous les comptes".to_owned()),
+        Place::Flagged => ("Importants".to_owned(), "Tous les comptes".to_owned()),
         Place::Mailbox(mailbox) => (
             mailbox.name.clone(),
             ui.accounts.borrow().iter().find(|a| a.id == mailbox.account_id).map(|a| a.email.clone()).unwrap_or_default(),
@@ -1035,7 +1274,14 @@ fn select_place(place: Place) {
 fn thread_content(item: &Item) -> gtk::Box {
     let top = gtk::Box::builder().spacing(6).build();
     let sender_name = reader::sender(&item.latest);
-    top.append(&gtk::Label::builder().label(&sender_name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["omb-sender"]).build());
+    // The name, then the address in the dimmed style, so two senders with the same name can be told apart.
+    let address = item.latest.from.first().map(|from| from.email.as_str()).filter(|email| *email != sender_name).unwrap_or("");
+    let sender_markup = if address.is_empty() {
+        glib::markup_escape_text(&sender_name).to_string()
+    } else {
+        format!("{}  <span weight=\"normal\" size=\"small\" alpha=\"62%\">{}</span>", glib::markup_escape_text(&sender_name), glib::markup_escape_text(address))
+    };
+    top.append(&gtk::Label::builder().label(&sender_markup).use_markup(true).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["omb-sender"]).build());
     if item.count > 1 {
         top.append(&gtk::Label::builder().label(item.count.to_string()).css_classes(["omb-date"]).build());
     }
@@ -1095,15 +1341,30 @@ fn redraw_row(index: usize) {
 fn set_items(items: Vec<Item>, append: bool) {
     let ui = crate::ui();
     let selected: HashSet<String> = selected_items().into_iter().map(|item| item.key).collect();
-    ui.rebuilding.set(true);
+    // What a row shows: unchanged rows are kept (no flicker, no avatar reload during a sync).
+    let looks = |item: &Item| (item.key.clone(), item.latest.id.clone(), item.count, item.unread, item.flagged, item.attachment);
+    let mut kept: HashMap<_, gtk::ListBoxRow> = HashMap::new();
     if !append {
+        let old = ui.items.borrow();
+        if old.len() == items.len() && old.iter().zip(&items).all(|(a, b)| looks(a) == looks(b)) {
+            return;
+        }
+        ui.rebuilding.set(true);
+        let mut index = 0;
         while let Some(row) = ui.list.row_at_index(0) {
+            if let Some(item) = old.get(index) {
+                kept.insert(looks(item), row.clone());
+            }
+            index += 1;
             ui.list.remove(&row);
         }
+    }
+    ui.rebuilding.set(true);
+    if !append {
         ui.items.borrow_mut().clear();
     }
     for item in items {
-        let row = gtk::ListBoxRow::builder().child(&thread_content(&item)).build();
+        let row = kept.remove(&looks(&item)).unwrap_or_else(|| gtk::ListBoxRow::builder().child(&thread_content(&item)).build());
         ui.list.append(&row);
         let reselect = selected.contains(&item.key);
         ui.items.borrow_mut().push(item);
@@ -1135,6 +1396,9 @@ fn load_threads(reset: bool) {
         return;
     }
     ui.loading.set(true);
+    if reset {
+        ui.list.set_placeholder(Some(&loading_page("Chargement des messages…")));
+    }
     let generation = ui.generation.get();
     let category = if ui.place.borrow().categorized() { ui.category.get() } else { None };
     let args = json!([scope(), ui.place.borrow().filter(), category, *ui.cursor.borrow(), 50]);
@@ -1145,6 +1409,8 @@ fn load_threads(reset: bool) {
             return;
         }
         ui.loading.set(false);
+        let empty = if page.is_ok() { "Aucun message" } else { "Messages indisponibles pour l'instant" };
+        ui.list.set_placeholder(Some(&adw::StatusPage::builder().icon_name("mail-read-symbolic").title(empty).build()));
         match page {
             Ok(page) => {
                 ui.exhausted.set(page.next_cursor.is_none());
@@ -1173,7 +1439,19 @@ fn refresh_threads() {
         ui.loading.set(false);
         ui.exhausted.set(page.next_cursor.is_none());
         *ui.cursor.borrow_mut() = page.next_cursor;
-        set_items(page.threads.into_iter().map(Item::from).collect(), false);
+        let mut items: Vec<Item> = page.threads.into_iter().map(Item::from).collect();
+        if matches!(*ui.place.borrow(), Place::Unread) {
+            // A mail read here stays, as read, until the view is left: it would otherwise vanish
+            // from under the pointer while being read. (Archived and deleted ones left `ui.items` already.)
+            let shown = ui.items.borrow().clone();
+            for (index, mut item) in shown.into_iter().enumerate() {
+                if !items.iter().any(|other| other.key == item.key) {
+                    item.unread = false;
+                    items.insert(index.min(items.len()), item);
+                }
+            }
+        }
+        set_items(items, false);
     });
 }
 
@@ -1228,8 +1506,7 @@ fn open_thread(index: usize) {
         return;
     }
     *ui.open.borrow_mut() = Some(Open { item: item.clone(), messages: vec![] });
-    ui.reader_stack.set_visible_child_name("thread");
-    ui.reader.load_html("", None);
+    ui.reader_stack.set_visible_child_name("loading");
     if item.unread {
         act("setThreadKeywords", json!([item.mailbox_id, item.thread_id, [Keyword::Seen], []]));
         ui.items.borrow_mut()[index].unread = false;
@@ -1240,8 +1517,17 @@ fn open_thread(index: usize) {
 
 /// Fetches the thread's messages and bodies (in parallel) and shows them.
 async fn load_messages(item: Item) {
-    let Ok(emails) = rpc::<Vec<EmailSummary>>("threadEmails", json!([item.thread_id, item.mailbox_id])).await else {
-        return;
+    let emails = match rpc::<Vec<EmailSummary>>("threadEmails", json!([item.thread_id, item.mailbox_id])).await {
+        Ok(emails) => emails,
+        Err(error) => {
+            let ui = crate::ui();
+            if ui.open.borrow().as_ref().is_some_and(|open| open.item.key == item.key && open.messages.is_empty()) {
+                ui.empty_page.set_title("Impossible d'ouvrir ce message");
+                ui.empty_page.set_description(Some(&error));
+                ui.reader_stack.set_visible_child_name("empty");
+            }
+            return;
+        }
     };
     let unchanged = ui().open.borrow().as_ref().is_some_and(|open| {
         open.item.key == item.key && !open.messages.is_empty() && open.messages.iter().map(|(e, _)| &e.id).eq(emails.iter().map(|e| &e.id))
@@ -1261,20 +1547,68 @@ async fn load_messages(item: Item) {
     render();
 }
 
-/// The bodies, fetched in parallel.
+/// The bodies, fetched in parallel, and whether their sender's list was left.
 async fn with_bodies(emails: Vec<EmailSummary>) -> Messages {
     let pending: Vec<_> = emails
         .iter()
         .map(|email| {
             let (client, id) = (client(), email.id.clone());
-            gio::spawn_blocking(move || client.call::<RenderedBody>("body", json!([id])))
+            gio::spawn_blocking(move || {
+                let body = client.call::<RenderedBody>("body", json!([id]));
+                let status = client.call::<Option<UnsubscribeStatus>>("unsubscribeStatus", json!([id])).ok().flatten();
+                (body, status)
+            })
         })
         .collect();
     let mut messages = vec![];
-    for (email, body) in emails.into_iter().zip(pending) {
-        messages.push((email, body.await.ok().and_then(Result::ok)));
+    for (email, pending) in emails.into_iter().zip(pending) {
+        let (body, status) = pending.await.unwrap_or_else(|_| (Err(String::new()), None));
+        let ui = ui();
+        let mut unsubscribed = ui.unsubscribed.borrow_mut();
+        match status {
+            Some(status) => unsubscribed.insert(email.id.clone(), status),
+            None => unsubscribed.remove(&email.id),
+        };
+        messages.push((email, body.ok()));
     }
     messages
+}
+
+/// "Se désabonner" in the reader: the list is left, its later mail goes to Junk.
+fn unsubscribe(email_id: String) {
+    toast("Désabonnement…");
+    glib::spawn_future_local(async move {
+        match rpc::<UnsubscribeOutcome>("unsubscribe", json!([email_id])).await {
+            Ok(UnsubscribeOutcome::Done) => toast("Désabonné et expéditeur bloqué (Réglages › Expéditeurs bloqués)"),
+            Ok(UnsubscribeOutcome::OpenInBrowser { url }) => {
+                api::open_externally(&url);
+                toast("Terminez le désabonnement dans le navigateur ; les prochains mails iront dans Indésirable");
+            }
+            Err(error) => toast(&format!("Désabonnement impossible : {error}")),
+        }
+        refresh_open_thread();
+    });
+}
+
+/// "Annuler": the sender reaches the inbox again, and this thread goes back there from Junk.
+fn keep_sender(email_id: String) {
+    glib::spawn_future_local(async move {
+        if let Err(error) = rpc::<()>("cancelUnsubscribe", json!([email_id])).await {
+            toast(&error);
+            return;
+        }
+        let ui = crate::ui();
+        let in_junk = ui.open.borrow().as_ref().is_some_and(|open| {
+            ui.mailboxes.borrow().iter().any(|m| m.id == open.item.mailbox_id && matches!(m.role, Some(MailboxRole::Junk)))
+        });
+        if in_junk {
+            move_selected(Destination::Inbox);
+            toast("Remis dans la boîte de réception ; ses mails y arriveront à nouveau");
+        } else {
+            toast("Ses mails arriveront à nouveau dans la boîte de réception");
+            refresh_open_thread();
+        }
+    });
 }
 
 fn refresh_open_thread() {
@@ -1292,13 +1626,29 @@ fn render() {
         return;
     }
     let subject = open.messages.last().and_then(|(email, _)| email.subject.clone()).unwrap_or_else(|| "(sans objet)".into());
-    let html = reader::page(&subject, &open.messages, &ui.remote_allowed.borrow(), adw::StyleManager::default().is_dark());
+    let html = reader::page(&subject, &open.messages, &ui.remote_allowed.borrow(), &ui.unsubscribed.borrow(), adw::StyleManager::default().is_dark());
     ui.reader.load_html(&html, None);
+    ui.reader_stack.set_visible_child_name("thread");
 }
 
 fn link_clicked(uri: String) {
-    if let Some(email_id) = uri.strip_prefix("omb://remote/") {
+    if let Some(email_id) = uri.strip_prefix("omb://unsubscribe/") {
+        unsubscribe(email_id.to_owned());
+    } else if let Some(email_id) = uri.strip_prefix("omb://keep-sender/") {
+        keep_sender(email_id.to_owned());
+    } else if let Some(email_id) = uri.strip_prefix("omb://remote/") {
         ui().remote_allowed.borrow_mut().insert(email_id.to_owned());
+        render();
+    } else if let Some((domain_wide, email_id)) =
+        uri.strip_prefix("omb://trust-sender/").map(|id| (false, id)).or_else(|| uri.strip_prefix("omb://trust-domain/").map(|id| (true, id)))
+    {
+        let address = ui().open.borrow().as_ref().and_then(|open| {
+            open.messages.iter().find(|(email, _)| email.id == email_id).and_then(|(email, _)| email.from.first().map(|a| a.email.clone()))
+        });
+        let Some(address) = address else { return };
+        let entry = if domain_wide { format!("@{}", address.rsplit_once('@').map(|(_, d)| d).unwrap_or(&address)) } else { address };
+        crate::settings::trust_images(&entry);
+        toast(&format!("Images toujours affichées pour {}", entry.trim_start_matches('@')));
         render();
     } else if let Some(rest) = uri.strip_prefix("omb://attachment/") {
         let Some((email_id, index)) = rest.split_once('/') else { return };
@@ -1347,10 +1697,45 @@ fn move_selected(destination: Destination) {
         }
         targets.retain(|item| &item.mailbox_id != mailbox_id);
     }
-    let Some(first) = ui.list.selected_rows().iter().map(|row| row.index()).min() else { return };
     if targets.is_empty() {
         return;
     }
+    // In the Trash (or an account without one), deleting is for good: ask first, like the phone.
+    let mailboxes = ui.mailboxes.borrow().clone();
+    let for_good = matches!(destination, Destination::Trash)
+        && targets.iter().any(|item| {
+            let role = |mailbox: &Mailbox| mailbox.role.clone();
+            let here = mailboxes.iter().find(|m| m.id == item.mailbox_id);
+            matches!(here.and_then(role), Some(MailboxRole::Trash))
+                || !mailboxes.iter().any(|m| m.account_id == item.latest.account_id && matches!(m.role, Some(MailboxRole::Trash)))
+        });
+    if for_good {
+        glib::spawn_future_local(async move {
+            let count = targets.len();
+            let confirm = adw::AlertDialog::new(
+                Some(if count == 1 { "Supprimer définitivement ?".to_owned() } else { format!("Supprimer définitivement {count} conversations ?") }.as_str()),
+                Some("Elles seront effacées de la boîte mail elle-même. Impossible de revenir en arrière."),
+            );
+            confirm.add_response("cancel", "Annuler");
+            confirm.add_response("delete", "Supprimer définitivement");
+            confirm.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            confirm.set_close_response("cancel");
+            if confirm.choose_future(Some(&crate::ui().window)).await == "delete" {
+                remove_and_move(targets, destination, false);
+            }
+        });
+        return;
+    }
+    remove_and_move(targets, destination, true);
+}
+
+/// How long a move waits in the queue, so "Annuler" costs nothing (the phone's 5 s).
+const UNDO_HOLD_MS: u64 = 5000;
+
+/// Takes the threads out of the list, moves them, and offers to undo (`undoable`).
+fn remove_and_move(targets: Vec<Item>, destination: Destination, undoable: bool) {
+    let ui = crate::ui();
+    let Some(first) = ui.list.selected_rows().iter().map(|row| row.index()).min() else { return };
     ui.rebuilding.set(true);
     for item in &targets {
         let index = ui.items.borrow().iter().position(|i| i.key == item.key);
@@ -1360,12 +1745,51 @@ fn move_selected(destination: Destination) {
                 ui.list.remove(&row);
             }
         }
-        act("moveThread", json!([item.mailbox_id, item.thread_id, destination, 0]));
     }
     ui.rebuilding.set(false);
     let next = ui.list.row_at_index(first).or_else(|| ui.list.row_at_index(first - 1));
     select_only(next.as_ref());
     selection_changed();
+    let label = match &destination {
+        Destination::Trash => "Mis à la corbeille",
+        Destination::Archive => "Archivé",
+        Destination::Junk => "Placé dans Indésirable",
+        Destination::Inbox => "Remis dans la boîte de réception",
+        _ => "Déplacé",
+    };
+    glib::spawn_future_local(async move {
+        let hold = if undoable { UNDO_HOLD_MS } else { 0 };
+        let mut moves = vec![];
+        for item in &targets {
+            match rpc::<Relocation>("moveThread", json!([item.mailbox_id, item.thread_id, destination, hold])).await {
+                Ok(relocation) if relocation.target_mailbox_id.is_some() && !relocation.email_ids.is_empty() => {
+                    moves.push((relocation, item.mailbox_id.clone()));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    toast(&error);
+                    refresh_threads();
+                }
+            }
+        }
+        if !undoable || moves.is_empty() {
+            return;
+        }
+        let toast = adw::Toast::builder().title(label).button_label("Annuler").timeout((UNDO_HOLD_MS / 1000) as u32).build();
+        toast.connect_button_clicked(move |_| {
+            let moves = moves.clone();
+            glib::spawn_future_local(async move {
+                for (relocation, source) in moves {
+                    let back = json!([relocation.email_ids, relocation.target_mailbox_id, Destination::Mailbox { mailbox_id: source }, 0]);
+                    if let Err(error) = rpc::<Relocation>("moveEmails", back).await {
+                        crate::toast(&error);
+                    }
+                }
+                refresh_threads();
+            });
+        });
+        crate::show_toast(&crate::ui().toasts, toast);
+    });
 }
 
 /// Adds or removes a keyword on every selected thread.
@@ -1443,7 +1867,7 @@ fn open_window() {
         let Ok(emails) = rpc::<Vec<EmailSummary>>("threadEmails", json!([item.thread_id, item.mailbox_id])).await else { return };
         *messages.borrow_mut() = with_bodies(emails).await;
         // ponytail: "show remote images" here applies to the main reader's set and needs a reopen.
-        let html = reader::page(&subject, &messages.borrow(), &crate::ui().remote_allowed.borrow(), adw::StyleManager::default().is_dark());
+        let html = reader::page(&subject, &messages.borrow(), &crate::ui().remote_allowed.borrow(), &crate::ui().unsubscribed.borrow(), adw::StyleManager::default().is_dark());
         view.load_html(&html, None);
     });
 }

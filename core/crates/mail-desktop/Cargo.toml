@@ -44,4 +44,5 @@ assets = [
   ["target/release/openmailbox", "usr/bin/", "755"],
   ["../../../web/desktop/fr.croci.openmailbox.desktop", "usr/share/applications/", "644"],
   ["../../../assets/icon-rounded.png", "usr/share/pixmaps/fr.croci.openmailbox.png", "644"],
+  ["src/icons/omb-assistant-symbolic.svg", "usr/share/icons/hicolor/scalable/actions/", "644"],
 ]

@@ -69,6 +69,9 @@ fn look_up(address: &str) -> Option<Vec<u8>> {
 
 /// Puts the sender's logo on `avatar` once found (initials meanwhile, and when there is none).
 pub fn attach(avatar: &adw::Avatar, address: &str) {
+    if !crate::settings::prefs().contact_pictures {
+        return;
+    }
     let address = address.trim().to_lowercase();
     if let Some(found) = FOUND.with(|found| found.borrow().get(&address).cloned()) {
         avatar.set_custom_image(found.as_ref());
