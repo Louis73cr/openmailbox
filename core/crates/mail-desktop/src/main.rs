@@ -1106,15 +1106,13 @@ pub async fn refresh_sidebar() {
             dot.add_css_class(&format!("omb-account-{}", color as usize % ACCOUNT_COLORS.len()));
             line.append(&dot);
         }
-        line.append(
-            &gtk::Label::builder()
-                .label(label.to_uppercase())
-                .xalign(0.0)
-                .hexpand(true)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .tooltip_text(tooltip)
-                .build(),
-        );
+        // An account: its name, and its address under it when the name is not the address.
+        let names = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
+        names.append(&gtk::Label::builder().label(label.to_uppercase()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).tooltip_text(tooltip).build());
+        if !tooltip.is_empty() && !tooltip.eq_ignore_ascii_case(label) {
+            names.append(&gtk::Label::builder().label(tooltip).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["omb-section-address"]).build());
+        }
+        line.append(&names);
         if let Some(place) = place {
             line.append(&gtk::Label::builder().label(place).css_classes(["omb-place"]).build());
         }
