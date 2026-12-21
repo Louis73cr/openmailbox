@@ -83,9 +83,23 @@ export class MailCore implements MailCoreLike {
     );
     return call<void>('send', { ...draft, attachments });
   };
+  /** Not in the generated bindings yet: see src/core/outbox.ts. */
+  sendLater = async (draft: Draft, sendAtMs: number) => {
+    const attachments = await Promise.all(
+      draft.attachments.map(async (file) => ({ ...file, path: await uploaded(file.path, file.filename) })),
+    );
+    return call<string>('sendLater', { ...draft, attachments }, sendAtMs);
+  };
+  cancelSend = (id: string) => call<boolean>('cancelSend', id);
+  scheduledSends = () => call<unknown[]>('scheduledSends');
+  blockedSenders = () => call<unknown[]>('blockedSenders');
+  unblockSender = (accountId: string, email: string) => call<void>('unblockSender', accountId, email);
   syncNow = (accountId: string | undefined) => void call('syncNow', accountId);
   openMailbox = (mailboxId: string) => call<void>('openMailbox', mailboxId);
   loadOlder = (mailboxId: string) => call<void>('loadOlder', mailboxId);
+  /** Not in the generated bindings yet: see src/core/folders.ts. */
+  createFolder = (accountId: string, name: string, parentMailboxId: string | undefined) =>
+    call<unknown>('createFolder', accountId, name, parentMailboxId);
   onForeground = () => void call('onForeground');
   /** The server keeps syncing for notifications and other tabs: a hidden tab changes nothing. */
   onBackground = () => {};

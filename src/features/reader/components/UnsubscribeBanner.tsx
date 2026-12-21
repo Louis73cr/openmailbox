@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { MailMinus } from 'lucide-react-native';
@@ -15,17 +15,23 @@ export function UnsubscribeBanner({ emailId, list }: { emailId: string; list: Un
   const { colors } = useTheme();
   const key = `unsubscribed:${list.mailto ?? list.httpsUrl}`;
   const [unsubscribed, setUnsubscribed] = useState(() => storage.getBoolean(key) ?? false);
+  const [busy, setBusy] = useState(false);
+  // Shown in the banner: Alert does nothing on the web.
+  const [error, setError] = useState<string>();
 
   const unsubscribe = async () => {
+    setBusy(true);
+    setError(undefined);
     try {
       const outcome = await mailCore().unsubscribe(emailId);
+      // The core blocks the sender either way; the browser only finishes the list's own form.
       if (UnsubscribeOutcome.OpenInBrowser.instanceOf(outcome)) await Linking.openURL(outcome.inner.url);
-      else {
-        storage.set(key, true);
-        setUnsubscribed(true);
-      }
-    } catch (error) {
-      Alert.alert(t('reader.unsubscribe'), describeCoreError(error, t));
+      storage.set(key, true);
+      setUnsubscribed(true);
+    } catch (caught) {
+      setError(describeCoreError(caught, t));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -33,9 +39,11 @@ export function UnsubscribeBanner({ emailId, list }: { emailId: string; list: Un
     <View style={[styles.banner, { backgroundColor: colors.surface }]}>
       <MailMinus size={18} color={colors.textSecondary} />
       <Typography variant="caption" color="secondary" style={styles.text}>
-        {unsubscribed ? t('reader.unsubscribed') : t('reader.mailingList')}
+        {error ?? (unsubscribed ? t('reader.unsubscribed') : t('reader.mailingList'))}
       </Typography>
-      {unsubscribed ? null : (
+      {unsubscribed ? null : busy ? (
+        <ActivityIndicator size="small" />
+      ) : (
         <Pressable accessibilityRole="button" accessibilityLabel={t('reader.unsubscribe')} hitSlop={8} onPress={() => void unsubscribe()}>
           <Typography variant="caption" color="primary" weight="600">
             {t('reader.unsubscribe')}

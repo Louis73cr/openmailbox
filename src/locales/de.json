@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Anhänge sind auf insgesamt 25 MB begrenzt.",
     "bcc": "Blindkopie:",
     "bodyPlaceholder": "Nachricht",
+    "cancelSend": "Senden abbrechen",
     "cc": "Kopie:",
     "copiesAndFrom": "Kopie/Blindkopie, Von: {{from}}",
     "discard": "Verwerfen",
     "discardTitle": "Entwurf verwerfen?",
+    "formatting": "Formatierung",
     "forward": "Weiterleiten",
     "forwardedAttachmentsFailed": "Die ursprünglichen Anhänge konnten nicht geladen werden und werden nicht weitergeleitet.",
     "forwardedHeader": "---------- Weitergeleitete Nachricht ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "Von:",
     "headerSubject": "Betreff:",
     "headerTo": "An:",
+    "hideFormatting": "Formatierung ausblenden",
     "invalidAddresses": "Ungültige Adressen",
+    "messageSent": "Nachricht gesendet",
     "newMessage": "Neue E-Mail",
     "noRecipient": "Füge mindestens einen Empfänger hinzu.",
     "removeAttachment": "{{name}} entfernen",
-    "removeSignature": "Signatur entfernen",
     "removeRecipient": "{{name}} entfernen",
+    "removeSignature": "Signatur entfernen",
     "reply": "Antworten",
     "replyAll": "Allen antworten",
+    "schedule": "Senden planen",
+    "scheduleAt": "Oder Datum und Uhrzeit wählen",
+    "scheduleConfirm": "Planen",
+    "scheduleMonday": "Montag um 8 Uhr",
+    "scheduleTomorrow": "Morgen um 8 Uhr",
+    "scheduled": "Geplant: {{date}}",
+    "scheduledSends": "Geplant",
     "send": "Senden",
     "sendFailed": "Die Nachricht konnte nicht gesendet werden",
+    "sendingIn": "Senden in {{seconds}} s…",
     "sentFrom": "Gesendet mit Open Mailbox",
     "sharedFilesFailed": "Einige geteilte Dateien konnten nicht angehängt werden.",
-    "messageSent": "Nachricht gesendet",
     "subject": "Betreff:",
     "to": "An:",
-    "wrote": "Am {{date}} schrieb {{author}}:",
-    "formatting": "Formatierung",
-    "hideFormatting": "Formatierung ausblenden"
+    "tooLate": "Zu spät: die Nachricht ist unterwegs",
+    "wrote": "Am {{date}} schrieb {{author}}:"
   },
   "dates": {
     "yesterday": "Gestern"
@@ -173,7 +183,11 @@
       "sent": "Gesendet",
       "trash": "Papierkorb"
     },
-    "title": "Postfächer"
+    "title": "Postfächer",
+    "newFolder": "New folder…",
+    "newSubfolder": "New subfolder…",
+    "folderName": "Folder name",
+    "createFolderFailed": "The folder could not be created."
   },
   "notifications": {
     "newMessages_one": "{{count}} neue Nachricht",
@@ -536,12 +550,14 @@
     "scope": {
       "read": "Read",
       "organize": "Organize",
-      "send": "Send"
+      "send": "Send",
+      "unsubscribe": "Unsubscribe"
     },
     "scopeHelp": {
       "read": "Folders, search, message content",
       "organize": "Read/unread, follow, move, archive, junk, trash",
-      "send": "Send mail on your behalf"
+      "send": "Send mail on your behalf",
+      "unsubscribe": "Leave newsletters (one-click link or unsubscribe email)"
     },
     "token": "Access token",
     "tokenOnce": "Copy it now: it will not be shown again.",
@@ -553,5 +569,12 @@
     "copied": "Copied",
     "failed": "Failed",
     "needsServer": "Available when the app is connected to an Open Mailbox server (Settings › Devices)."
+  },
+  "blocked": {
+    "title": "Blockierte Absender",
+    "empty": "Keine blockierten Absender. Wenn Sie eine Liste abbestellen, erscheint ihr Absender hier.",
+    "footer": "Ihre nächsten Nachrichten landen im Spam. Tippen Sie auf einen Absender, um ihn freizugeben.",
+    "since": "Seit {{date}} · {{account}}",
+    "unblock": "{{email}} freigeben"
   }
 }

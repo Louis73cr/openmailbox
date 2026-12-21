@@ -65,7 +65,7 @@ function HtmlBodyImpl({ html, allowRemoteContent, background }: HtmlBodyProps) {
     if (!document) return;
     if (dark) darken(document);
     if (allowRemoteContent) retryThroughProxy(document);
-    const measure = () => setHeight(Math.max(INITIAL_HEIGHT, Math.ceil(document.documentElement.scrollHeight)));
+    const measure = () => setHeight(Math.max(INITIAL_HEIGHT, Math.ceil(document.documentElement.getBoundingClientRect().height)));
     measure();
     new ResizeObserver(measure).observe(document.documentElement);
     document.addEventListener('click', (event) => {

@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Las pèças juntas son limitadas a 25 Mo en tot.",
     "bcc": "Cci :",
     "bodyPlaceholder": "Messatge",
+    "cancelSend": "Anullar lo mandadís",
     "cc": "Cc :",
     "copiesAndFrom": "Cc/Cci, De : {{from}}",
     "discard": "Suprimir",
     "discardTitle": "Suprimir aqueste borrolhon ?",
+    "formatting": "Mesa en forma",
     "forward": "Transferir",
     "forwardedAttachmentsFailed": "Las pèças juntas d’origina an pas pogut èsser telecargadas : seràn pas transferidas.",
     "forwardedHeader": "---------- Messatge transferit ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "De :",
     "headerSubject": "Objècte :",
     "headerTo": "A :",
+    "hideFormatting": "Amagar la mesa en forma",
     "invalidAddresses": "Adreças invalidas",
+    "messageSent": "Messatge mandat",
     "newMessage": "Messatge novèl",
     "noRecipient": "Apondètz almens un destinatari.",
     "removeAttachment": "Levar {{name}}",
-    "removeSignature": "Levar la signatura",
     "removeRecipient": "Levar {{name}}",
+    "removeSignature": "Levar la signatura",
     "reply": "Respondre",
     "replyAll": "Respondre a totes",
+    "schedule": "Programar lo mandadís",
+    "scheduleAt": "O causir la data e l'ora",
+    "scheduleConfirm": "Programar",
+    "scheduleMonday": "Diluns a 8 h",
+    "scheduleTomorrow": "Deman a 8 h",
+    "scheduled": "Programat : {{date}}",
+    "scheduledSends": "Mandadisses programats",
     "send": "Mandar",
     "sendFailed": "Lo messatge a pas pogut èsser mandat",
+    "sendingIn": "Mandadís dins {{seconds}} s…",
     "sentFrom": "Mandat dempuèi Open Mailbox",
     "sharedFilesFailed": "D’unes fichièrs partejats an pas pogut èsser junts.",
-    "messageSent": "Messatge mandat",
     "subject": "Objècte :",
     "to": "A :",
-    "wrote": "Lo {{date}}, {{author}} a escrich :",
-    "formatting": "Mesa en forma",
-    "hideFormatting": "Amagar la mesa en forma"
+    "tooLate": "Tròp tard : lo messatge es partit",
+    "wrote": "Lo {{date}}, {{author}} a escrich :"
   },
   "dates": {
     "yesterday": "Ièr"
@@ -173,7 +183,11 @@
       "sent": "Mandats",
       "trash": "Escobilhièr"
     },
-    "title": "Bóstias de letras"
+    "title": "Bóstias de letras",
+    "newFolder": "New folder…",
+    "newSubfolder": "New subfolder…",
+    "folderName": "Folder name",
+    "createFolderFailed": "The folder could not be created."
   },
   "notifications": {
     "newMessages_one": "{{count}} messatge novèl",
@@ -536,12 +550,14 @@
     "scope": {
       "read": "Lire",
       "organize": "Organiser",
-      "send": "Envoyer"
+      "send": "Envoyer",
+      "unsubscribe": "Unsubscribe"
     },
     "scopeHelp": {
       "read": "Dossiers, recherche, contenu des mails",
       "organize": "Lu / non lu, suivi, déplacer, archiver, indésirable, corbeille",
-      "send": "Envoyer des mails en ton nom"
+      "send": "Envoyer des mails en ton nom",
+      "unsubscribe": "Leave newsletters (one-click link or unsubscribe email)"
     },
     "token": "Jeton d'accès",
     "tokenOnce": "Copie-le maintenant : il ne sera plus affiché.",
@@ -553,5 +569,12 @@
     "copied": "Copié",
     "failed": "Échec",
     "needsServer": "Disponible quand l'app est connectée à un serveur Open Mailbox (Réglages › Appareils)."
+  },
+  "blocked": {
+    "title": "Expeditors blocats",
+    "empty": "Cap d'expeditor blocat. Quand vos desabonatz d'una lista, son expeditor apareis aquí.",
+    "footer": "Sos messatges seguents van dins Indesirables. Tocatz un expeditor per lo desblocar.",
+    "since": "Dempuèi lo {{date}} · {{account}}",
+    "unblock": "Desblocar {{email}}"
   }
 }

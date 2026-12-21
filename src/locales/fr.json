@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Les pièces jointes sont limitées à 25 Mo au total.",
     "bcc": "Cci :",
     "bodyPlaceholder": "Message",
+    "cancelSend": "Annuler l'envoi",
     "cc": "Cc :",
     "copiesAndFrom": "Cc/Cci, De : {{from}}",
     "discard": "Supprimer",
     "discardTitle": "Supprimer ce brouillon ?",
+    "formatting": "Mise en forme",
     "forward": "Transférer",
     "forwardedAttachmentsFailed": "Les pièces jointes d’origine n’ont pas pu être téléchargées : elles ne seront pas transférées.",
     "forwardedHeader": "---------- Message transféré ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "De :",
     "headerSubject": "Objet :",
     "headerTo": "À :",
+    "hideFormatting": "Masquer la mise en forme",
     "invalidAddresses": "Adresses invalides",
+    "messageSent": "Message envoyé",
     "newMessage": "Nouveau message",
     "noRecipient": "Ajoutez au moins un destinataire.",
     "removeAttachment": "Retirer {{name}}",
-    "removeSignature": "Retirer la signature",
     "removeRecipient": "Retirer {{name}}",
+    "removeSignature": "Retirer la signature",
     "reply": "Répondre",
     "replyAll": "Répondre à tous",
+    "schedule": "Programmer l'envoi",
+    "scheduleAt": "Ou choisir la date et l'heure",
+    "scheduleConfirm": "Programmer",
+    "scheduleMonday": "Lundi à 8 h",
+    "scheduleTomorrow": "Demain à 8 h",
+    "scheduled": "Envoi programmé : {{date}}",
+    "scheduledSends": "Envois programmés",
     "send": "Envoyer",
     "sendFailed": "Le message n'a pas pu être envoyé",
+    "sendingIn": "Envoi dans {{seconds}} s…",
     "sentFrom": "Envoyé depuis Open Mailbox",
     "sharedFilesFailed": "Certains fichiers partagés n'ont pas pu être joints.",
-    "messageSent": "Message envoyé",
     "subject": "Objet :",
     "to": "À :",
-    "wrote": "Le {{date}}, {{author}} a écrit :",
-    "formatting": "Mise en forme",
-    "hideFormatting": "Masquer la mise en forme"
+    "tooLate": "Trop tard : le message est parti",
+    "wrote": "Le {{date}}, {{author}} a écrit :"
   },
   "dates": {
     "yesterday": "Hier"
@@ -167,13 +177,17 @@
       "all": "Tous les messages",
       "archive": "Archives",
       "drafts": "Brouillons",
-      "flagged": "Suivis",
+      "flagged": "Importants",
       "inbox": "Boîte de réception",
       "junk": "Indésirables",
       "sent": "Envoyés",
       "trash": "Corbeille"
     },
-    "title": "Boîtes aux lettres"
+    "title": "Boîtes aux lettres",
+    "newFolder": "Nouveau dossier…",
+    "newSubfolder": "Nouveau sous-dossier…",
+    "folderName": "Nom du dossier",
+    "createFolderFailed": "Impossible de créer le dossier."
   },
   "notifications": {
     "newMessages_one": "{{count}} nouveau message",
@@ -474,7 +488,7 @@
       "ccMe": "Cc : moi",
       "emptyFiltered": "Aucun e-mail ne correspond au filtre",
       "filteredBy": "Filtré par",
-      "flagged": "Signalés",
+      "flagged": "Importants",
       "include": "Inclure",
       "includeFrom": "Inclure les e-mails de",
       "title": "Filtres",
@@ -484,7 +498,7 @@
       "toggle": "Filtrer",
       "unread": "Non lus"
     },
-    "flag": "Suivre",
+    "flag": "Marquer comme important",
     "junk": "Marquer comme indésirable",
     "loadOlder": "Charger les messages plus anciens",
     "mark": "Marquer",
@@ -501,7 +515,7 @@
     "selectedCount_one": "{{count}} sélectionnée",
     "selectedCount_other": "{{count}} sélectionnées",
     "trash": "Corbeille",
-    "unflag": "Ne plus suivre",
+    "unflag": "Retirer des importants",
     "unknownSender": "Expéditeur inconnu",
     "unread": "Non lu",
     "unreadCount_one": "{{count}} non lu",
@@ -536,12 +550,14 @@
     "scope": {
       "read": "Lire",
       "organize": "Organiser",
-      "send": "Envoyer"
+      "send": "Envoyer",
+      "unsubscribe": "Se désabonner"
     },
     "scopeHelp": {
       "read": "Dossiers, recherche, contenu des mails",
       "organize": "Lu / non lu, suivi, déplacer, archiver, indésirable, corbeille",
-      "send": "Envoyer des mails en ton nom"
+      "send": "Envoyer des mails en ton nom",
+      "unsubscribe": "Quitter des newsletters (lien un-clic ou mail de désabonnement)"
     },
     "token": "Jeton d'accès",
     "tokenOnce": "Copie-le maintenant : il ne sera plus affiché.",
@@ -553,5 +569,12 @@
     "copied": "Copié",
     "failed": "Échec",
     "needsServer": "Disponible quand l'app est connectée à un serveur Open Mailbox (Réglages › Appareils)."
+  },
+  "blocked": {
+    "title": "Expéditeurs bloqués",
+    "empty": "Aucun expéditeur bloqué. Quand vous vous désabonnez d'une liste, son expéditeur apparaît ici.",
+    "footer": "Leurs prochains mails vont dans Indésirable. Touchez un expéditeur pour le débloquer.",
+    "since": "Depuis le {{date}} · {{account}}",
+    "unblock": "Débloquer {{email}}"
   }
 }

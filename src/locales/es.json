@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Los adjuntos están limitados a 25 MB en total.",
     "bcc": "Cco:",
     "bodyPlaceholder": "Mensaje",
+    "cancelSend": "Cancelar envío",
     "cc": "Cc:",
     "copiesAndFrom": "Cc/Cco, De: {{from}}",
     "discard": "Descartar",
     "discardTitle": "¿Descartar este borrador?",
+    "formatting": "Formato",
     "forward": "Reenviar",
     "forwardedAttachmentsFailed": "No se han podido descargar los adjuntos originales, así que no se reenviarán.",
     "forwardedHeader": "---------- Mensaje reenviado ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "De:",
     "headerSubject": "Asunto:",
     "headerTo": "Para:",
+    "hideFormatting": "Ocultar formato",
     "invalidAddresses": "Direcciones no válidas",
+    "messageSent": "Mensaje enviado",
     "newMessage": "Nuevo mensaje",
     "noRecipient": "Añade al menos un destinatario.",
     "removeAttachment": "Quitar {{name}}",
-    "removeSignature": "Quitar firma",
     "removeRecipient": "Quitar a {{name}}",
+    "removeSignature": "Quitar firma",
     "reply": "Responder",
     "replyAll": "Responder a todos",
+    "schedule": "Programar envío",
+    "scheduleAt": "O elegir fecha y hora",
+    "scheduleConfirm": "Programar",
+    "scheduleMonday": "El lunes a las 8",
+    "scheduleTomorrow": "Mañana a las 8",
+    "scheduled": "Programado: {{date}}",
+    "scheduledSends": "Programados",
     "send": "Enviar",
     "sendFailed": "No se ha podido enviar el mensaje",
+    "sendingIn": "Enviando en {{seconds}} s…",
     "sentFrom": "Enviado desde Open Mailbox",
     "sharedFilesFailed": "No se han podido adjuntar algunos archivos compartidos.",
-    "messageSent": "Mensaje enviado",
     "subject": "Asunto:",
     "to": "Para:",
-    "wrote": "El {{date}}, {{author}} escribió:",
-    "formatting": "Formato",
-    "hideFormatting": "Ocultar formato"
+    "tooLate": "Demasiado tarde: el mensaje ya salió",
+    "wrote": "El {{date}}, {{author}} escribió:"
   },
   "dates": {
     "yesterday": "Ayer"
@@ -173,7 +183,11 @@
       "sent": "Enviados",
       "trash": "Papelera"
     },
-    "title": "Buzones"
+    "title": "Buzones",
+    "newFolder": "New folder…",
+    "newSubfolder": "New subfolder…",
+    "folderName": "Folder name",
+    "createFolderFailed": "The folder could not be created."
   },
   "notifications": {
     "newMessages_one": "{{count}} mensaje nuevo",
@@ -536,12 +550,14 @@
     "scope": {
       "read": "Read",
       "organize": "Organize",
-      "send": "Send"
+      "send": "Send",
+      "unsubscribe": "Unsubscribe"
     },
     "scopeHelp": {
       "read": "Folders, search, message content",
       "organize": "Read/unread, follow, move, archive, junk, trash",
-      "send": "Send mail on your behalf"
+      "send": "Send mail on your behalf",
+      "unsubscribe": "Leave newsletters (one-click link or unsubscribe email)"
     },
     "token": "Access token",
     "tokenOnce": "Copy it now: it will not be shown again.",
@@ -553,5 +569,12 @@
     "copied": "Copied",
     "failed": "Failed",
     "needsServer": "Available when the app is connected to an Open Mailbox server (Settings › Devices)."
+  },
+  "blocked": {
+    "title": "Remitentes bloqueados",
+    "empty": "No hay remitentes bloqueados. Al darte de baja de una lista, su remitente aparece aquí.",
+    "footer": "Sus próximos correos van a Spam. Toca un remitente para desbloquearlo.",
+    "since": "Desde el {{date}} · {{account}}",
+    "unblock": "Desbloquear {{email}}"
   }
 }

@@ -111,7 +111,8 @@ describe('reader', () => {
     });
 
     it('opens the unsubscribe page when the list only has one', async () => {
-      core.body.mockResolvedValue(LIST_BODY);
+      // Its own list: the unsubscription is remembered per list, and would leak into the next test.
+      core.body.mockResolvedValue({ ...LIST_BODY, unsubscribe: { ...LIST_BODY.unsubscribe, httpsUrl: 'https://other.example/leave' } });
       core.unsubscribe.mockResolvedValue(new UnsubscribeOutcome.OpenInBrowser({ url: 'https://lists.example/leave' }));
       const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
       renderWithProviders(<ThreadScreen />);
@@ -121,6 +122,8 @@ describe('reader', () => {
 
       expect(core.unsubscribe).toHaveBeenCalledWith('email-2');
       expect(openURL).toHaveBeenCalledWith('https://lists.example/leave');
+      // The sender is blocked either way: the banner says so.
+      expect(await screen.findByText(i18n.t('reader.unsubscribed'))).toBeOnTheScreen();
     });
 
     it('confirms once the list has been told', async () => {

@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Bijlagen zijn beperkt tot 25 MB in totaal.",
     "bcc": "Bcc:",
     "bodyPlaceholder": "Bericht",
+    "cancelSend": "Verzenden annuleren",
     "cc": "Cc:",
     "copiesAndFrom": "Cc/Bcc, Van: {{from}}",
     "discard": "Gooi weg",
     "discardTitle": "Dit concept weggooien?",
+    "formatting": "Opmaak",
     "forward": "Stuur door",
     "forwardedAttachmentsFailed": "De oorspronkelijke bijlagen konden niet worden gedownload en worden dus niet doorgestuurd.",
     "forwardedHeader": "---------- Doorgestuurd bericht ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "Van:",
     "headerSubject": "Onderwerp:",
     "headerTo": "Aan:",
+    "hideFormatting": "Opmaak verbergen",
     "invalidAddresses": "Ongeldige adressen",
+    "messageSent": "Bericht verstuurd",
     "newMessage": "Nieuw bericht",
     "noRecipient": "Voeg minstens één ontvanger toe.",
     "removeAttachment": "{{name}} verwijderen",
-    "removeSignature": "Handtekening verwijderen",
     "removeRecipient": "{{name}} verwijderen",
+    "removeSignature": "Handtekening verwijderen",
     "reply": "Beantwoord",
     "replyAll": "Beantwoord allen",
+    "schedule": "Verzenden plannen",
+    "scheduleAt": "Of kies datum en tijd",
+    "scheduleConfirm": "Plannen",
+    "scheduleMonday": "Maandag om 8 uur",
+    "scheduleTomorrow": "Morgen om 8 uur",
+    "scheduled": "Gepland: {{date}}",
+    "scheduledSends": "Gepland",
     "send": "Verstuur",
     "sendFailed": "Het bericht kon niet worden verstuurd",
+    "sendingIn": "Verzenden over {{seconds}} s…",
     "sentFrom": "Verzonden met Open Mailbox",
     "sharedFilesFailed": "Sommige gedeelde bestanden konden niet worden bijgevoegd.",
-    "messageSent": "Bericht verstuurd",
     "subject": "Onderwerp:",
     "to": "Aan:",
-    "wrote": "Op {{date}} schreef {{author}}:",
-    "formatting": "Opmaak",
-    "hideFormatting": "Opmaak verbergen"
+    "tooLate": "Te laat: het bericht is al weg",
+    "wrote": "Op {{date}} schreef {{author}}:"
   },
   "dates": {
     "yesterday": "Gisteren"
@@ -173,7 +183,11 @@
       "sent": "Verstuurd",
       "trash": "Prullenmand"
     },
-    "title": "Postvakken"
+    "title": "Postvakken",
+    "newFolder": "New folder…",
+    "newSubfolder": "New subfolder…",
+    "folderName": "Folder name",
+    "createFolderFailed": "The folder could not be created."
   },
   "notifications": {
     "newMessages_one": "{{count}} nieuw bericht",
@@ -536,12 +550,14 @@
     "scope": {
       "read": "Read",
       "organize": "Organize",
-      "send": "Send"
+      "send": "Send",
+      "unsubscribe": "Unsubscribe"
     },
     "scopeHelp": {
       "read": "Folders, search, message content",
       "organize": "Read/unread, follow, move, archive, junk, trash",
-      "send": "Send mail on your behalf"
+      "send": "Send mail on your behalf",
+      "unsubscribe": "Leave newsletters (one-click link or unsubscribe email)"
     },
     "token": "Access token",
     "tokenOnce": "Copy it now: it will not be shown again.",
@@ -553,5 +569,12 @@
     "copied": "Copied",
     "failed": "Failed",
     "needsServer": "Available when the app is connected to an Open Mailbox server (Settings › Devices)."
+  },
+  "blocked": {
+    "title": "Geblokkeerde afzenders",
+    "empty": "Geen geblokkeerde afzenders. Als je je afmeldt voor een lijst, verschijnt de afzender hier.",
+    "footer": "Hun volgende berichten gaan naar Ongewenst. Tik op een afzender om te deblokkeren.",
+    "since": "Sinds {{date}} · {{account}}",
+    "unblock": "{{email}} deblokkeren"
   }
 }

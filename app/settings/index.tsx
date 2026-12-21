@@ -1,8 +1,9 @@
 import { Platform } from 'react-native';
 import { useRouter, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { AtSign, Bell, BookOpen, Bot, Info, Lock, Palette, Smartphone, TriangleAlert } from 'lucide-react-native';
+import { AtSign, Ban, Bell, BookOpen, Bot, Info, Lock, Palette, Smartphone, TriangleAlert } from 'lucide-react-native';
 
+import { canListBlocked } from '@/core/blocked';
 import { useAccounts } from '@/core/hooks';
 import { hasServer } from '@/core/serverRpc';
 import { SettingsPage } from '@/features/settings/components/SettingsPage';
@@ -35,6 +36,9 @@ export default function SettingsScreen() {
           onPress={() => router.push('/settings/notifications')}
         />
         <ListRow title={t('settings.reading')} leading={<BookOpen size={22} color={colors.primary} />} onPress={() => router.push('/settings/reading')} />
+        {canListBlocked() ? (
+          <ListRow title={t('blocked.title')} leading={<Ban size={22} color={colors.primary} />} onPress={() => router.push('/settings/blocked')} />
+        ) : null}
       </FormSection>
 
       <FormSection title={t('settings.general')}>

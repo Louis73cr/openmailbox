@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Общий размер вложений не может превышать 25 МБ.",
     "bcc": "Скрытая копия:",
     "bodyPlaceholder": "Сообщение",
+    "cancelSend": "Отменить отправку",
     "cc": "Копия:",
     "copiesAndFrom": "Копия/Скрытая копия, От: {{from}}",
     "discard": "Удалить",
     "discardTitle": "Удалить этот черновик?",
+    "formatting": "Форматирование",
     "forward": "Переслать",
     "forwardedAttachmentsFailed": "Не удалось загрузить исходные вложения, поэтому они не будут пересланы.",
     "forwardedHeader": "---------- Пересланное сообщение ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "От:",
     "headerSubject": "Тема:",
     "headerTo": "Кому:",
+    "hideFormatting": "Скрыть форматирование",
     "invalidAddresses": "Недопустимые адреса",
+    "messageSent": "Письмо отправлено",
     "newMessage": "Новое письмо",
     "noRecipient": "Добавьте хотя бы одного получателя.",
     "removeAttachment": "Удалить {{name}}",
-    "removeSignature": "Убрать подпись",
     "removeRecipient": "Удалить {{name}}",
+    "removeSignature": "Убрать подпись",
     "reply": "Ответить",
     "replyAll": "Ответить всем",
+    "schedule": "Запланировать отправку",
+    "scheduleAt": "Или выбрать дату и время",
+    "scheduleConfirm": "Запланировать",
+    "scheduleMonday": "В понедельник в 8:00",
+    "scheduleTomorrow": "Завтра в 8:00",
+    "scheduled": "Запланировано: {{date}}",
+    "scheduledSends": "Запланированные",
     "send": "Отправить",
     "sendFailed": "Не удалось отправить письмо",
+    "sendingIn": "Отправка через {{seconds}} с…",
     "sentFrom": "Отправлено из Open Mailbox",
     "sharedFilesFailed": "Не удалось прикрепить некоторые файлы.",
-    "messageSent": "Письмо отправлено",
     "subject": "Тема:",
     "to": "Кому:",
-    "wrote": "{{date}}, {{author}} пишет:",
-    "formatting": "Форматирование",
-    "hideFormatting": "Скрыть форматирование"
+    "tooLate": "Слишком поздно: письмо уже ушло",
+    "wrote": "{{date}}, {{author}} пишет:"
   },
   "dates": {
     "yesterday": "Вчера"
@@ -173,7 +183,11 @@
       "sent": "Отправленные",
       "trash": "Корзина"
     },
-    "title": "Почтовые ящики"
+    "title": "Почтовые ящики",
+    "newFolder": "New folder…",
+    "newSubfolder": "New subfolder…",
+    "folderName": "Folder name",
+    "createFolderFailed": "The folder could not be created."
   },
   "notifications": {
     "newMessages_few": "{{count}} новых письма",
@@ -550,12 +564,14 @@
     "scope": {
       "read": "Read",
       "organize": "Organize",
-      "send": "Send"
+      "send": "Send",
+      "unsubscribe": "Unsubscribe"
     },
     "scopeHelp": {
       "read": "Folders, search, message content",
       "organize": "Read/unread, follow, move, archive, junk, trash",
-      "send": "Send mail on your behalf"
+      "send": "Send mail on your behalf",
+      "unsubscribe": "Leave newsletters (one-click link or unsubscribe email)"
     },
     "token": "Access token",
     "tokenOnce": "Copy it now: it will not be shown again.",
@@ -567,5 +583,12 @@
     "copied": "Copied",
     "failed": "Failed",
     "needsServer": "Available when the app is connected to an Open Mailbox server (Settings › Devices)."
+  },
+  "blocked": {
+    "title": "Заблокированные отправители",
+    "empty": "Нет заблокированных отправителей. Когда вы отписываетесь от рассылки, её отправитель появляется здесь.",
+    "footer": "Их следующие письма попадают в Спам. Нажмите на отправителя, чтобы разблокировать.",
+    "since": "С {{date}} · {{account}}",
+    "unblock": "Разблокировать {{email}}"
   }
 }

@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Attachments are limited to 25 MB in total.",
     "bcc": "Bcc:",
     "bodyPlaceholder": "Message",
+    "cancelSend": "Cancel send",
     "cc": "Cc:",
     "copiesAndFrom": "Cc/Bcc, From: {{from}}",
     "discard": "Discard",
     "discardTitle": "Discard this draft?",
+    "formatting": "Formatting",
     "forward": "Forward",
     "forwardedAttachmentsFailed": "The original attachments couldn't be downloaded, so they won't be forwarded.",
     "forwardedHeader": "---------- Forwarded message ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "From:",
     "headerSubject": "Subject:",
     "headerTo": "To:",
+    "hideFormatting": "Hide Formatting",
     "invalidAddresses": "Invalid addresses",
+    "messageSent": "Message sent",
     "newMessage": "New Message",
     "noRecipient": "Add at least one recipient.",
     "removeAttachment": "Remove {{name}}",
-    "removeSignature": "Remove Signature",
     "removeRecipient": "Remove {{name}}",
+    "removeSignature": "Remove Signature",
     "reply": "Reply",
     "replyAll": "Reply All",
+    "schedule": "Schedule send",
+    "scheduleAt": "Or pick a date and time",
+    "scheduleConfirm": "Schedule",
+    "scheduleMonday": "Monday at 8 AM",
+    "scheduleTomorrow": "Tomorrow at 8 AM",
+    "scheduled": "Scheduled: {{date}}",
+    "scheduledSends": "Scheduled",
     "send": "Send",
     "sendFailed": "The message couldn't be sent",
+    "sendingIn": "Sending in {{seconds}} s…",
     "sentFrom": "Sent from Open Mailbox",
     "sharedFilesFailed": "Some shared files couldn't be attached.",
-    "messageSent": "Message sent",
     "subject": "Subject:",
     "to": "To:",
-    "wrote": "On {{date}}, {{author}} wrote:",
-    "formatting": "Formatting",
-    "hideFormatting": "Hide Formatting"
+    "tooLate": "Too late: the message has left",
+    "wrote": "On {{date}}, {{author}} wrote:"
   },
   "dates": {
     "yesterday": "Yesterday"
@@ -173,7 +183,11 @@
       "sent": "Sent",
       "trash": "Trash"
     },
-    "title": "Mailboxes"
+    "title": "Mailboxes",
+    "newFolder": "New folder…",
+    "newSubfolder": "New subfolder…",
+    "folderName": "Folder name",
+    "createFolderFailed": "The folder could not be created."
   },
   "notifications": {
     "newMessages_one": "{{count}} new message",
@@ -536,12 +550,14 @@
     "scope": {
       "read": "Read",
       "organize": "Organize",
-      "send": "Send"
+      "send": "Send",
+      "unsubscribe": "Unsubscribe"
     },
     "scopeHelp": {
       "read": "Folders, search, message content",
       "organize": "Read/unread, follow, move, archive, junk, trash",
-      "send": "Send mail on your behalf"
+      "send": "Send mail on your behalf",
+      "unsubscribe": "Leave newsletters (one-click link or unsubscribe email)"
     },
     "token": "Access token",
     "tokenOnce": "Copy it now: it will not be shown again.",
@@ -553,5 +569,12 @@
     "copied": "Copied",
     "failed": "Failed",
     "needsServer": "Available when the app is connected to an Open Mailbox server (Settings › Devices)."
+  },
+  "blocked": {
+    "title": "Blocked senders",
+    "empty": "No blocked senders. When you unsubscribe from a list, its sender shows up here.",
+    "footer": "Their next messages go to Junk. Tap a sender to unblock it.",
+    "since": "Since {{date}} · {{account}}",
+    "unblock": "Unblock {{email}}"
   }
 }

@@ -5,10 +5,12 @@ import { Stack, useLocalSearchParams, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { HStack, Host, Image, Menu, Picker, Text } from '@expo/ui/swift-ui';
 import { foregroundStyle, frame, lineLimit, tag } from '@expo/ui/swift-ui/modifiers';
-import { ArrowUp, ChevronDown, FolderOpen, Images, Paperclip, X } from 'lucide-react-native';
+import { ArrowUp, CalendarClock, ChevronDown, Clock, FolderOpen, Images, Paperclip, X } from 'lucide-react-native';
 import type { EnrichedTextInputInstance, OnLinkDetected } from 'react-native-enriched-html';
 
 import { sendDraft } from '@/core/actions';
+import { canSendLater, cancelSend, sendLater } from '@/core/outbox';
+import { queryClient } from '@/core/queryClient';
 import { useAccounts, useBody, useThreadEmails } from '@/core/hooks';
 import { canAdd, forwardedAttachments, pickAttachments, type ComposerAttachment } from '@/features/composer/attachments';
 import { AttachmentList } from '@/features/composer/components/AttachmentList';
@@ -25,7 +27,7 @@ import { FormatSheets, type FormatPanel } from '@/features/signatures/FormatShee
 import { mailHtml, signatureHtml, signatureText } from '@/features/composer/signature';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useUndoStore } from '@/stores/undoStore';
-import { ActionList, IconButton, Select, Sheet, Typography, ViewContainer } from '@/ui/components';
+import { ActionList, Button, IconButton, Select, Sheet, Typography, ViewContainer } from '@/ui/components';
 import { NATIVE_CHROME } from '@/ui/nativeChrome';
 import { formatAddressList, parseAddressList, type MailAddress } from '@/utils/addresses';
 import { formatFullDate } from '@/utils/dates';
@@ -35,6 +37,18 @@ import { asAttachments, droppedFiles } from '@/features/composer/webFiles';
 const snapshot = (...fields: string[]) => fields.map((field) => field.trim()).join('\u0000');
 const fieldName = (label: string) => label.replace(/\s*:$/, '');
 const FORMAT_BAR_ID = 'compose-format-bar';
+/** "Annuler" stays this long after Send; the outbox holds the message a little longer. */
+const UNDO_SEND_SECONDS = 5;
+const UNDO_SEND_HOLD_MS = UNDO_SEND_SECONDS * 1000 + 1500;
+
+/** The next `weekday` (0 = Sunday; today counts once 8 h is still ahead) at 8:00. */
+function nextAtEight(weekday?: number): number {
+  const at = new Date();
+  at.setHours(8, 0, 0, 0);
+  do at.setDate(at.getDate() + 1);
+  while (weekday !== undefined && at.getDay() !== weekday);
+  return at.getTime();
+}
 
 type ComposeParams = {
   mode?: ComposeMode;
@@ -108,6 +122,10 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
   const [showCopies, setShowCopies] = useState(false);
   const [prefilled, setPrefilled] = useState(mode === 'new');
   const [sending, setSending] = useState(false);
+  // Sent, but still in the outbox for a few seconds: "Annuler" takes it back into this composer.
+  const [pendingSend, setPendingSend] = useState<{ id: string; left: number } | null>(null);
+  const [scheduleVisible, setScheduleVisible] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState('');
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [forwarding, setForwarding] = useState(false);
   const [quote, setQuote] = useState('');
@@ -306,7 +324,32 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
     ]);
   };
 
-  const send = async () => {
+  useEffect(() => {
+    if (!pendingSend) return;
+    if (pendingSend.left <= 0) {
+      leave();
+      showToast({ label: t('compose.messageSent'), moves: [] });
+      return;
+    }
+    const timer = setTimeout(() => setPendingSend((current) => (current?.id === pendingSend.id ? { ...current, left: current.left - 1 } : current)), 1000);
+    return () => clearTimeout(timer);
+  }, [pendingSend]);
+
+  const undoSend = async () => {
+    if (!pendingSend) return;
+    const { id } = pendingSend;
+    setPendingSend(null);
+    if (await cancelSend(id).catch(() => false)) {
+      setSending(false);
+      return;
+    }
+    // Too late: it left.
+    leave();
+    showToast({ label: t('compose.messageSent'), moves: [] });
+  };
+
+  /** Now (with a few seconds to undo where the core can hold it), or at `sendAt`. */
+  const send = async (sendAt?: number) => {
     if (!accountId) return;
     const typed = [toText, ccText, bccText].map(parseAddressList);
     const invalid = typed.flatMap((parsed) => parsed.invalid);
@@ -327,7 +370,7 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
     setSending(true);
     try {
       const html = editorHtml((await body.current?.getHTML()) ?? '');
-      await sendDraft({
+      const draft = {
         accountId,
         to: toAddresses,
         cc: ccAddresses,
@@ -342,9 +385,19 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
         inReplyToEmailId: mode === 'reply' || mode === 'replyAll' ? params.emailId : undefined,
         attachments: attachments.map(({ path, filename, mimeType }) => ({ path, filename, mimeType })),
         from: sender?.identity ? { name: sender.name, email: sender.email } : undefined,
-      });
-      leave();
-      showToast({ label: t('compose.messageSent'), moves: [] });
+      };
+      if (sendAt !== undefined) {
+        await sendLater(draft, sendAt);
+        queryClient.invalidateQueries({ queryKey: ['scheduledSends'] });
+        leave();
+        showToast({ label: t('compose.scheduled', { date: formatFullDate(sendAt) }), moves: [] });
+      } else if (canSendLater()) {
+        setPendingSend({ id: await sendLater(draft, Date.now() + UNDO_SEND_HOLD_MS), left: UNDO_SEND_SECONDS });
+      } else {
+        await sendDraft(draft);
+        leave();
+        showToast({ label: t('compose.messageSent'), moves: [] });
+      }
     } catch (error) {
       setSending(false);
       Alert.alert(t('compose.sendFailed'), String(error));
@@ -377,6 +430,11 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
               <X size={20} color={colors.text} />
             </IconButton>
             <View style={styles.headerActions}>
+              {canSendLater() ? (
+                <IconButton round glass size={40} accessibilityLabel={t('compose.schedule')} disabled={sending || forwarding || !prefilled || !hasRecipient} onPress={() => setScheduleVisible(true)}>
+                  <CalendarClock size={20} color={colors.text} />
+                </IconButton>
+              ) : null}
               <IconButton round glass size={40} accessibilityLabel={t('compose.attach')} onPress={() => (Platform.OS === 'web' ? void attach('files') : setAttachMenuVisible(true))}>
                 <Paperclip size={20} color={colors.text} />
               </IconButton>
@@ -386,7 +444,7 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
                 variant="filled"
                 accessibilityLabel={t('compose.send')}
                 disabled={sending || forwarding || !prefilled || !hasRecipient}
-                onPress={send}
+                onPress={() => void send()}
               >
                 <ArrowUp size={20} color={colors.primary} />
               </IconButton>
@@ -399,6 +457,13 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
             automaticallyAdjustKeyboardInsets={ios}
             contentContainerStyle={[styles.content, barShown && !ios ? styles.contentAboveBar : null]}
           >
+            {pendingSend ? (
+              <View accessibilityLiveRegion="polite" style={[styles.pendingSend, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <Clock size={16} color={colors.textSecondary} />
+                <Typography style={styles.flex}>{t('compose.sendingIn', { seconds: pendingSend.left })}</Typography>
+                <Button title={t('undo.undo')} variant="link" onPress={() => void undoSend()} />
+              </View>
+            ) : null}
             {NATIVE_CHROME ? null : (
               <Typography variant="h3" style={styles.title}>
                 {title}
@@ -571,11 +636,39 @@ export default function ComposeScreen({ params: given, onClose }: { params?: Com
               variant="prominent"
               accessibilityLabel={t('compose.send')}
               disabled={sending || forwarding || !prefilled || !hasRecipient}
-              onPress={send}
+              onPress={() => void send()}
             />
           </Stack.Toolbar>
         </>
       ) : null}
+      <Sheet visible={scheduleVisible} onClose={() => setScheduleVisible(false)} title={t('compose.schedule')}>
+        <ActionList
+          actions={[
+            { key: 'tomorrow', title: t('compose.scheduleTomorrow'), icon: <Clock />, onPress: () => { setScheduleVisible(false); void send(nextAtEight()); } },
+            { key: 'monday', title: t('compose.scheduleMonday'), icon: <CalendarClock />, onPress: () => { setScheduleVisible(false); void send(nextAtEight(1)); } },
+          ]}
+        />
+        {Platform.OS === 'web' ? (
+          // The browser's own date and time picker.
+          <View style={styles.scheduleAt}>
+            <Typography color="secondary">{t('compose.scheduleAt')}</Typography>
+            <input
+              type="datetime-local"
+              value={scheduleAt}
+              onChange={(event) => setScheduleAt(event.target.value)}
+              style={{ font: 'inherit', padding: 8, borderRadius: 8, border: `1px solid ${colors.border}`, background: 'transparent', color: colors.text }}
+            />
+            <Button
+              title={t('compose.scheduleConfirm')}
+              disabled={!scheduleAt || new Date(scheduleAt).getTime() <= Date.now()}
+              onPress={() => {
+                setScheduleVisible(false);
+                void send(new Date(scheduleAt).getTime());
+              }}
+            />
+          </View>
+        ) : null}
+      </Sheet>
     </ViewContainer>
   );
 }
@@ -588,6 +681,17 @@ const styles = StyleSheet.create({
   contentAboveBar: { paddingBottom: 40 + FORMAT_BAR_HEIGHT },
   floatingBar: { marginTop: -FORMAT_BAR_HEIGHT },
   title: { marginVertical: 12 },
+  scheduleAt: { gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
+  pendingSend: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
+    paddingLeft: 12,
+    paddingRight: 4,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   field: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, borderBottomWidth: StyleSheet.hairlineWidth },
   input: { fontSize: 16, paddingVertical: 12 },
   sender: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 12 },

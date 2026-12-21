@@ -10,7 +10,7 @@ import { SettingsPage } from '@/features/settings/components/SettingsPage';
 import { Button, FormSection, ListRow, Toggle, Typography } from '@/ui/components';
 import { formatListDate } from '@/utils/dates';
 
-type Scope = 'read' | 'organize' | 'send';
+type Scope = 'read' | 'organize' | 'send' | 'unsubscribe';
 interface Grant {
   id: string;
   name: string;
@@ -32,6 +32,7 @@ export default function AiScreen() {
   const [copied, setCopied] = useState<string | null>(null);
   const [organize, setOrganize] = useState(false);
   const [send, setSend] = useState(false);
+  const [unsubscribe, setUnsubscribe] = useState(false);
   const available = hasServer();
 
   const reload = useCallback(() => serverRpc<Grant[]>('mcpGrants').then(setGrants, () => setGrants([])), []);
@@ -45,7 +46,12 @@ export default function AiScreen() {
   const scopeLabel = (scopes: Scope[]) => scopes.map((scope) => t(`ai.scope.${scope}`)).join(' · ');
 
   const create = () => {
-    const scopes: Scope[] = ['read', ...(organize ? (['organize'] as const) : []), ...(send ? (['send'] as const) : [])];
+    const scopes: Scope[] = [
+      'read',
+      ...(organize ? (['organize'] as const) : []),
+      ...(send ? (['send'] as const) : []),
+      ...(unsubscribe ? (['unsubscribe'] as const) : []),
+    ];
     serverRpc<string>('mcpCreateToken', t('ai.manualName'), scopes).then(
       (created) => {
         setToken(created);
@@ -105,6 +111,11 @@ export default function AiScreen() {
         <ListRow title={t('ai.scope.read')} subtitle={t('ai.scopeHelp.read')} trailing={<Toggle value disabled />} />
         <ListRow title={t('ai.scope.organize')} subtitle={t('ai.scopeHelp.organize')} trailing={<Toggle value={organize} onValueChange={setOrganize} />} />
         <ListRow title={t('ai.scope.send')} subtitle={t('ai.scopeHelp.send')} trailing={<Toggle value={send} onValueChange={setSend} />} />
+        <ListRow
+          title={t('ai.scope.unsubscribe')}
+          subtitle={t('ai.scopeHelp.unsubscribe')}
+          trailing={<Toggle value={unsubscribe} onValueChange={setUnsubscribe} />}
+        />
       </FormSection>
       <View style={styles.actions}>
         <Button title={t('ai.createToken')} onPress={create} />

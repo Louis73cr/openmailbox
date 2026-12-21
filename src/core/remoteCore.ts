@@ -2,6 +2,7 @@
 // sends and keeps the mail and alone knows the mailbox passwords; this device only shows it.
 // Same wire format as the web build (modules/mail-core/src/index.web.ts), with a bearer token.
 import { File } from 'expo-file-system';
+import { fetch as streamingFetch } from 'expo/fetch';
 import type { Draft, EventListener, MailCoreLike } from '@openmailbox/mail-core';
 
 const noNulls = (_key: string, value: unknown) => (value === null ? undefined : value);
@@ -16,10 +17,10 @@ export class RemoteMailCore implements MailCoreLike {
 
   constructor(private readonly access: ServerAccess) {}
 
-  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+  private async request(path: string, init: RequestInit = {}, get: typeof fetch = fetch): Promise<Response> {
     const server = await this.access();
     if (!server?.token) throw authError();
-    const response = await fetch(`${server.url}${path}`, {
+    const response = await get(`${server.url}${path}`, {
       ...init,
       headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${server.token}` },
     });
@@ -48,7 +49,9 @@ export class RemoteMailCore implements MailCoreLike {
     const listen = async () => {
       while (!this.stopped) {
         try {
-          const response = await this.request('/api/events', { headers: { accept: 'text/event-stream' } });
+          // React Native's own fetch has no response body stream: the events never arrived.
+          const response = await this.request('/api/events', { headers: { accept: 'text/event-stream' } }, streamingFetch as unknown as typeof fetch);
+          if (!response.ok || !response.body) throw new Error(`events: ${response.status}`);
           const reader = response.body!.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
@@ -136,9 +139,21 @@ export class RemoteMailCore implements MailCoreLike {
     );
     return this.call<void>('send', { ...draft, attachments });
   };
+  sendLater = async (draft: Draft, sendAtMs: number) => {
+    const attachments = await Promise.all(
+      draft.attachments.map(async (file) => ({ ...file, path: await this.uploaded(file.path, file.filename) })),
+    );
+    return this.call<string>('sendLater', { ...draft, attachments }, sendAtMs);
+  };
+  cancelSend = (id: string) => this.call<boolean>('cancelSend', id);
+  scheduledSends = () => this.call<unknown[]>('scheduledSends');
+  blockedSenders = () => this.call<unknown[]>('blockedSenders');
+  unblockSender = (accountId: string, email: string) => this.call<void>('unblockSender', accountId, email);
   syncNow = (accountId: string | undefined) => void this.call('syncNow', accountId).catch(() => undefined);
   openMailbox = (mailboxId: string) => this.call<void>('openMailbox', mailboxId);
   loadOlder = (mailboxId: string) => this.call<void>('loadOlder', mailboxId);
+  createFolder = (accountId: string, name: string, parentMailboxId: string | undefined) =>
+    this.call<unknown>('createFolder', accountId, name, parentMailboxId);
   onForeground = () => void this.call('onForeground').catch(() => undefined);
   /** The server keeps syncing: nothing to stop here. */
   onBackground = () => {};

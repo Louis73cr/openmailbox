@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Os anexos estão limitados a 25 MB no total.",
     "bcc": "Bcc:",
     "bodyPlaceholder": "Mensagem",
+    "cancelSend": "Cancelar envio",
     "cc": "Cc:",
     "copiesAndFrom": "Cc/Bcc, De: {{from}}",
     "discard": "Descartar",
     "discardTitle": "Descartar este rascunho?",
+    "formatting": "Formatação",
     "forward": "Reencaminhar",
     "forwardedAttachmentsFailed": "Não foi possível transferir os anexos originais, por isso não serão reencaminhados.",
     "forwardedHeader": "---------- Mensagem reencaminhada ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "De:",
     "headerSubject": "Assunto:",
     "headerTo": "Para:",
+    "hideFormatting": "Ocultar formatação",
     "invalidAddresses": "Endereços inválidos",
+    "messageSent": "Mensagem enviada",
     "newMessage": "Nova mensagem",
     "noRecipient": "Adicione pelo menos um destinatário.",
     "removeAttachment": "Remover {{name}}",
-    "removeSignature": "Remover assinatura",
     "removeRecipient": "Remover {{name}}",
+    "removeSignature": "Remover assinatura",
     "reply": "Responder",
     "replyAll": "Responder a todos",
+    "schedule": "Agendar envio",
+    "scheduleAt": "Ou escolher data e hora",
+    "scheduleConfirm": "Agendar",
+    "scheduleMonday": "Segunda às 8h",
+    "scheduleTomorrow": "Amanhã às 8h",
+    "scheduled": "Agendado: {{date}}",
+    "scheduledSends": "Agendados",
     "send": "Enviar",
     "sendFailed": "Não foi possível enviar a mensagem",
+    "sendingIn": "A enviar em {{seconds}} s…",
     "sentFrom": "Enviado a partir do Open Mailbox",
     "sharedFilesFailed": "Não foi possível anexar alguns ficheiros partilhados.",
-    "messageSent": "Mensagem enviada",
     "subject": "Assunto:",
     "to": "Para:",
-    "wrote": "Em {{date}}, {{author}} escreveu:",
-    "formatting": "Formatação",
-    "hideFormatting": "Ocultar formatação"
+    "tooLate": "Tarde demais: a mensagem já saiu",
+    "wrote": "Em {{date}}, {{author}} escreveu:"
   },
   "dates": {
     "yesterday": "Ontem"
@@ -173,7 +183,11 @@
       "sent": "Enviados",
       "trash": "Lixo"
     },
-    "title": "Caixas de correio"
+    "title": "Caixas de correio",
+    "newFolder": "New folder…",
+    "newSubfolder": "New subfolder…",
+    "folderName": "Folder name",
+    "createFolderFailed": "The folder could not be created."
   },
   "notifications": {
     "newMessages_one": "{{count}} nova mensagem",
@@ -536,12 +550,14 @@
     "scope": {
       "read": "Read",
       "organize": "Organize",
-      "send": "Send"
+      "send": "Send",
+      "unsubscribe": "Unsubscribe"
     },
     "scopeHelp": {
       "read": "Folders, search, message content",
       "organize": "Read/unread, follow, move, archive, junk, trash",
-      "send": "Send mail on your behalf"
+      "send": "Send mail on your behalf",
+      "unsubscribe": "Leave newsletters (one-click link or unsubscribe email)"
     },
     "token": "Access token",
     "tokenOnce": "Copy it now: it will not be shown again.",
@@ -553,5 +569,12 @@
     "copied": "Copied",
     "failed": "Failed",
     "needsServer": "Available when the app is connected to an Open Mailbox server (Settings › Devices)."
+  },
+  "blocked": {
+    "title": "Remetentes bloqueados",
+    "empty": "Nenhum remetente bloqueado. Ao cancelar a subscrição de uma lista, o remetente aparece aqui.",
+    "footer": "As próximas mensagens vão para Lixo eletrónico. Toque num remetente para o desbloquear.",
+    "since": "Desde {{date}} · {{account}}",
+    "unblock": "Desbloquear {{email}}"
   }
 }

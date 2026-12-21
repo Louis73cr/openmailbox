@@ -1,6 +1,8 @@
 import { RemoteMailCore } from '@/core/remoteCore';
 
 const fetchMock = jest.fn();
+// The event stream goes through expo/fetch (React Native's fetch cannot stream a body).
+jest.mock('expo/fetch', () => ({ fetch: (...args: unknown[]) => (globalThis.fetch as (...a: unknown[]) => unknown)(...args) }));
 beforeAll(() => {
   globalThis.fetch = fetchMock as unknown as typeof fetch;
 });

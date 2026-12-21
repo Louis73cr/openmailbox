@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { AppWindow, ChevronDown, ChevronRight, Inbox, LogOut, Plus, RefreshCw, Settings, TriangleAlert, type LucideIcon } from 'lucide-react-native';
+import { AlarmClock, AppWindow, ChevronDown, ChevronRight, FolderPlus, Inbox, LogOut, Plus, RefreshCw, Settings, TriangleAlert, type LucideIcon } from 'lucide-react-native';
 import { Destination, MailboxRole, type Account, type Mailbox } from '@openmailbox/mail-core';
 
 import { useAccounts, useMailboxes } from '@/core/hooks';
+import { canCreateFolder, createFolder } from '@/core/folders';
+import { cancelSend, canSendLater, scheduledSends } from '@/core/outbox';
+import { queryClient } from '@/core/queryClient';
+import { useQuery } from '@tanstack/react-query';
+import { Button, Sheet } from '@/ui/components';
+import { formatFullDate } from '@/utils/dates';
 import { mailCore } from '@/core/mailCore';
 import { UNIFIED_SCOPE } from '@/core/queryClient';
 import { accountName } from '@/features/accounts/accountName';
@@ -132,6 +138,23 @@ function AccountSection({ account, name, mailboxes, current }: { account: Accoun
   const collapsed = collapsedIds.includes(account.id);
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   const checkMail: MenuItem = { key: 'sync', label: t('accounts.syncNow'), Icon: RefreshCw, onPress: () => mailCore().syncNow(account.id) };
+  const newFolder = (parent?: Mailbox): MenuItem[] =>
+    canCreateFolder()
+      ? [
+          {
+            key: 'new-folder',
+            label: t(parent ? 'mailboxes.newSubfolder' : 'mailboxes.newFolder'),
+            Icon: FolderPlus,
+            onPress: () => {
+              const name = window.prompt(t('mailboxes.folderName'))?.trim();
+              if (!name) return;
+              createFolder(account.id, name, parent?.id)
+                .then(() => mailCore().syncNow(account.id))
+                .catch((error: Error) => window.alert(`${t('mailboxes.createFolderFailed')}\n${error.message}`));
+            },
+          },
+        ]
+      : [];
 
   const folderMenu = (mailbox: Mailbox): MenuItem[] => [
     {
@@ -141,6 +164,7 @@ function AccountSection({ account, name, mailboxes, current }: { account: Accoun
       disabled: !mailbox.selectable,
       onPress: () => window.open(`${webBase()}/mailbox/${encodeURIComponent(mailbox.id)}`, '_blank'),
     },
+    ...newFolder(mailbox),
     { ...checkMail, separated: true },
   ];
 
@@ -169,7 +193,7 @@ function AccountSection({ account, name, mailboxes, current }: { account: Accoun
       <Pressable
         accessibilityRole="button"
         onPress={() => toggleCollapsed(account.id)}
-        {...contextMenuProps(({ clientX, clientY }) => showMenu(clientX, clientY, [checkMail]))}
+        {...contextMenuProps(({ clientX, clientY }) => showMenu(clientX, clientY, [checkMail, ...newFolder()]))}
         style={styles.sectionHeader}
       >
         <View style={[styles.dot, { backgroundColor: accountColor(account.color) }]} />
@@ -215,6 +239,38 @@ const ROLE_DESTINATIONS = new Map<MailboxRole, () => Destination>([
   [MailboxRole.Trash, () => new Destination.Trash()],
 ]);
 
+/** Messages waiting for their time: the row opens their list, each can be called back. */
+function ScheduledRow() {
+  const { t } = useTranslation();
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const sends = useQuery({ queryKey: ['scheduledSends'], queryFn: scheduledSends, enabled: canSendLater(), refetchInterval: 60_000 }).data ?? [];
+  if (sends.length === 0) return null;
+  const cancel = async (id: string) => {
+    const cancelled = await cancelSend(id).catch(() => false);
+    if (!cancelled) Alert.alert(t('compose.tooLate'));
+    queryClient.invalidateQueries({ queryKey: ['scheduledSends'] });
+  };
+  return (
+    <>
+      <Row icon={AlarmClock} title={t('compose.scheduledSends')} badge={sends.length} onPress={() => setOpen(true)} />
+      <Sheet visible={open && sends.length > 0} onClose={() => setOpen(false)} title={t('compose.scheduledSends')}>
+        {sends.map((send) => (
+          <View key={send.id} style={styles.scheduled}>
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>{send.subject || t('reader.noSubject')}</Text>
+              <Text numberOfLines={1} style={{ color: colors.textSecondary }}>
+                {formatFullDate(send.sendAt)} · {send.recipients.join(', ')}
+              </Text>
+            </View>
+            <Button title={t('compose.cancelSend')} variant="link" onPress={() => void cancel(send.id)} />
+          </View>
+        ))}
+      </Sheet>
+    </>
+  );
+}
+
 /** Compact desktop sidebar of the split layout; the phone keeps the full mailboxes screen. */
 export function Sidebar({ current }: { current: string }) {
   const { t } = useTranslation();
@@ -250,6 +306,7 @@ export function Sidebar({ current }: { current: string }) {
           selected={current === UNIFIED_SCOPE}
           onPress={() => router.push(`/mailbox/${UNIFIED_SCOPE}`)}
         />
+        <ScheduledRow />
         {accounts.map((account) => (
           <AccountSection
             key={account.id}
@@ -270,6 +327,7 @@ const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, padding: 8 },
   settings: { width: 34, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: 8, paddingBottom: 16 },
+  scheduled: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 30, paddingRight: 10, borderRadius: 6 },
   toggle: { width: 13, marginRight: -4 },
   title: { flex: 1, fontSize: 13.5 },

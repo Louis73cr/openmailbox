@@ -5,7 +5,7 @@ import { Stack, useRouter, useTheme } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { FlashList } from '@shopify/flash-list';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
-import { Inbox } from 'lucide-react-native';
+import { ChevronDown, Inbox, ListFilter } from 'lucide-react-native';
 import { MailboxRole, type ThreadSummary } from '@openmailbox/mail-core';
 import { routeScreen, runThreadCommand, setPaneThreads, useInPane, usePaneParams } from '@/navigation/pane';
 import { useDesk } from '@/navigation/desk';
@@ -33,7 +33,7 @@ import { coreFilter, filterSummary } from '@/features/threads/threadFilter';
 import { useThreadActions } from '@/features/threads/useThreadActions';
 import { everySelected, useThreadSelection } from '@/features/threads/useThreadSelection';
 import { accountColor } from '@/theme';
-import { EmptyState, IconButton, ScreenHeader, Spinner, Typography, ViewContainer } from '@/ui/components';
+import { Chip, EmptyState, IconButton, ScreenHeader, Spinner, Typography, ViewContainer } from '@/ui/components';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { LIQUID_GLASS, NATIVE_CHROME, translucentHeader } from '@/ui/nativeChrome';
 import { haptic } from '@/utils/haptics';
@@ -272,11 +272,28 @@ export function MailboxScreen() {
               {title}
             </Typography>
           )}
-          {subtitle ? (
-            <Typography variant="caption" color={colors.textSecondary} numberOfLines={1} style={styles.subtitle}>
-              {subtitle}
-            </Typography>
-          ) : null}
+          {/* Wide web: no bottom bar, so the filter (unread by default) is a chip beside the subtitle. */}
+          <View style={styles.subtitleRow}>
+            {subtitle ? (
+              <Typography variant="caption" color={colors.textSecondary} numberOfLines={1} style={[styles.subtitle, styles.subtitleText]}>
+                {subtitle}
+              </Typography>
+            ) : null}
+            {inPane ? (
+              <View style={styles.paneFilter}>
+                <Chip small rounded active={filterEnabled} icon={<ListFilter size={14} color={colors.text} />} onPress={() => setFilterEnabled(!filterEnabled)}>
+                  {summary}
+                </Chip>
+                <IconButton
+                  accessibilityLabel={t('threads.filters.filteredBy')}
+                  size={28}
+                  onPress={() => router.push({ pathname: '/filters', params: unified ? { unified: '1' } : {} })}
+                >
+                  <ChevronDown size={16} color={colors.textSecondary} />
+                </IconButton>
+              </View>
+            ) : null}
+          </View>
           {categorized ? (
             <View style={inPane ? styles.deskCategories : styles.categories}>
               <Categories
@@ -486,6 +503,9 @@ const styles = StyleSheet.create({
   subtitle: { marginTop: 2, fontSize: 13 },
   categories: { marginTop: 14, marginHorizontal: -20 },
   deskCategories: { marginTop: 8, marginHorizontal: -20 },
+  subtitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  subtitleText: { flexShrink: 1 },
+  paneFilter: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
   listContent: { paddingBottom: 120 },
   paneContent: { paddingTop: 12, paddingBottom: 24 },
   footer: { marginVertical: 20, alignSelf: 'center' },

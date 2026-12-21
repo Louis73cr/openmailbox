@@ -118,10 +118,12 @@
     "attachmentsTooLarge": "Gli allegati sono limitati a 25 MB in totale.",
     "bcc": "Ccn:",
     "bodyPlaceholder": "Messaggio",
+    "cancelSend": "Annulla invio",
     "cc": "Cc:",
     "copiesAndFrom": "Cc/Ccn, Da: {{from}}",
     "discard": "Elimina",
     "discardTitle": "Eliminare questa bozza?",
+    "formatting": "Formattazione",
     "forward": "Inoltra",
     "forwardedAttachmentsFailed": "Non è stato possibile scaricare gli allegati originali, quindi non verranno inoltrati.",
     "forwardedHeader": "---------- Messaggio inoltrato ----------",
@@ -130,24 +132,32 @@
     "headerFrom": "Da:",
     "headerSubject": "Oggetto:",
     "headerTo": "A:",
+    "hideFormatting": "Nascondi formattazione",
     "invalidAddresses": "Indirizzi non validi",
+    "messageSent": "Messaggio inviato",
     "newMessage": "Nuovo messaggio",
     "noRecipient": "Aggiungi almeno un destinatario.",
     "removeAttachment": "Rimuovi {{name}}",
-    "removeSignature": "Rimuovi firma",
     "removeRecipient": "Rimuovi {{name}}",
+    "removeSignature": "Rimuovi firma",
     "reply": "Rispondi",
     "replyAll": "Rispondi a tutti",
+    "schedule": "Programma invio",
+    "scheduleAt": "Oppure scegli data e ora",
+    "scheduleConfirm": "Programma",
+    "scheduleMonday": "Lunedì alle 8",
+    "scheduleTomorrow": "Domani alle 8",
+    "scheduled": "Programmato: {{date}}",
+    "scheduledSends": "Programmati",
     "send": "Invia",
     "sendFailed": "Impossibile inviare il messaggio",
+    "sendingIn": "Invio tra {{seconds}} s…",
     "sentFrom": "Inviato da Open Mailbox",
     "sharedFilesFailed": "Non è stato possibile allegare alcuni file condivisi.",
-    "messageSent": "Messaggio inviato",
     "subject": "Oggetto:",
     "to": "A:",
-    "wrote": "Il {{date}}, {{author}} ha scritto:",
-    "formatting": "Formattazione",
-    "hideFormatting": "Nascondi formattazione"
+    "tooLate": "Troppo tardi: il messaggio è partito",
+    "wrote": "Il {{date}}, {{author}} ha scritto:"
   },
   "dates": {
     "yesterday": "Ieri"
@@ -173,7 +183,11 @@
       "sent": "Inviata",
       "trash": "Cestino"
     },
-    "title": "Caselle"
+    "title": "Caselle",
+    "newFolder": "New folder…",
+    "newSubfolder": "New subfolder…",
+    "folderName": "Folder name",
+    "createFolderFailed": "The folder could not be created."
   },
   "notifications": {
     "newMessages_one": "{{count}} nuovo messaggio",
@@ -536,12 +550,14 @@
     "scope": {
       "read": "Read",
       "organize": "Organize",
-      "send": "Send"
+      "send": "Send",
+      "unsubscribe": "Unsubscribe"
     },
     "scopeHelp": {
       "read": "Folders, search, message content",
       "organize": "Read/unread, follow, move, archive, junk, trash",
-      "send": "Send mail on your behalf"
+      "send": "Send mail on your behalf",
+      "unsubscribe": "Leave newsletters (one-click link or unsubscribe email)"
     },
     "token": "Access token",
     "tokenOnce": "Copy it now: it will not be shown again.",
@@ -553,5 +569,12 @@
     "copied": "Copied",
     "failed": "Failed",
     "needsServer": "Available when the app is connected to an Open Mailbox server (Settings › Devices)."
+  },
+  "blocked": {
+    "title": "Mittenti bloccati",
+    "empty": "Nessun mittente bloccato. Quando annulli l'iscrizione a una lista, il mittente compare qui.",
+    "footer": "I loro prossimi messaggi vanno in Indesiderata. Tocca un mittente per sbloccarlo.",
+    "since": "Dal {{date}} · {{account}}",
+    "unblock": "Sblocca {{email}}"
   }
 }
