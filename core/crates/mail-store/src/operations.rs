@@ -12,6 +12,15 @@ pub struct PendingOperation {
     pub attempts: u32,
 }
 
+/// An operation waiting for its time (a scheduled send), and when it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledOperation {
+    pub id: i64,
+    pub account_id: String,
+    pub payload: String,
+    pub run_at: i64,
+}
+
 pub enum OperationRewrite {
     Replace { id: i64, payload: String },
     Remove { id: i64 },
@@ -102,8 +111,45 @@ impl Store {
             .map(Option::flatten)
     }
 
+    /// Local changes the server does not have yet. A send changes no message here (and a
+    /// scheduled one may wait for days, which must not hold back the flags' sync meanwhile).
     pub fn has_pending_operations(&self, account_id: &str) -> Result<bool> {
-        Ok(self.next_operation_retry_at(account_id)?.is_some())
+        let connection = self.read();
+        connection
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM pending_op WHERE account_id = ?1 AND failed = 0 AND kind <> 'send')",
+                [account_id],
+                |row| row.get(0),
+            )
+            .storage()
+    }
+
+    /// Takes back a `kind` operation that has not started; `false` when it already ran or runs.
+    pub fn cancel_operation(&self, id: i64, kind: &str) -> Result<bool> {
+        self.write(|transaction| {
+            Ok(transaction
+                .execute("DELETE FROM pending_op WHERE id = ?1 AND kind = ?2 AND in_flight = 0", params![id, kind])
+                .storage()?
+                > 0)
+        })
+    }
+
+    /// The `kind` operations not run yet, of every account, soonest first.
+    pub fn scheduled_operations(&self, kind: &str) -> Result<Vec<ScheduledOperation>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT id, account_id, payload, next_retry_at FROM pending_op
+                 WHERE kind = ?1 AND in_flight = 0 AND failed = 0 ORDER BY next_retry_at, id",
+            )
+            .storage()?;
+        statement
+            .query_map([kind], |row| {
+                Ok(ScheduledOperation { id: row.get(0)?, account_id: row.get(1)?, payload: row.get(2)?, run_at: row.get(3)? })
+            })
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
     }
 
     pub fn begin_operation(&self, id: i64) -> Result<Option<String>> {

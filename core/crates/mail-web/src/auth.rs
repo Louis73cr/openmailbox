@@ -365,6 +365,9 @@ pub struct Oidc {
     pub config: OidcConfig,
     discovery: Mutex<Option<Value>>,
     jwks: Mutex<(jsonwebtoken::jwk::JwkSet, Option<Instant>)>,
+    /// Held during a JWKS fetch: concurrent requests (the app's first burst after a server
+    /// restart) wait for it instead of being refused by the once-a-minute limit.
+    jwks_fetch: Mutex<()>,
     pending: Mutex<HashMap<String, Pending>>,
 }
 
@@ -397,7 +400,7 @@ pub const TOO_MANY_SIGN_INS: &str = "too many sign-ins in progress";
 
 impl Oidc {
     pub fn new(config: OidcConfig) -> Oidc {
-        Oidc { config, discovery: Mutex::default(), jwks: Mutex::default(), pending: Mutex::default() }
+        Oidc { config, discovery: Mutex::default(), jwks: Mutex::default(), jwks_fetch: Mutex::default(), pending: Mutex::default() }
     }
 
     /// The user directory the verified claims name ([`oidc_dir`]).
@@ -431,6 +434,10 @@ impl Oidc {
         let header = jsonwebtoken::decode_header(token).map_err(|e| e.to_string())?;
         let kid = header.kid.ok_or("token without kid")?;
         let mut jwk = self.jwks.lock().unwrap().0.find(&kid).cloned();
+        let _fetching = jwk.is_none().then(|| self.jwks_fetch.lock().unwrap());
+        if jwk.is_none() {
+            jwk = self.jwks.lock().unwrap().0.find(&kid).cloned();
+        }
         if jwk.is_none() && self.jwks.lock().unwrap().1.is_none_or(|fetched| fetched.elapsed() >= JWKS_REFRESH) {
             self.jwks.lock().unwrap().1 = Some(Instant::now());
             // Blocking fetch: callers run this off the async workers (`spawn_blocking`).

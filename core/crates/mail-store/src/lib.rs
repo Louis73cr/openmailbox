@@ -5,6 +5,8 @@ mod emails;
 mod mailboxes;
 mod operations;
 mod threads;
+mod unsubscribed;
+pub use unsubscribed::{SenderCount, Subscription};
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -15,7 +17,7 @@ use zeroize::Zeroize;
 
 pub use emails::{MessageLocation, ReplyContext};
 pub use mailboxes::MailboxSyncState;
-pub use operations::{OperationRewrite, PendingOperation};
+pub use operations::{OperationRewrite, PendingOperation, ScheduledOperation};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
@@ -29,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0009_stored_signals.sql"),
     include_str!("migrations/0010_render_html_again.sql"),
     include_str!("migrations/0011_pop3.sql"),
+    include_str!("migrations/0012_unsubscribed_senders.sql"),
 ];
 
 pub struct Store {

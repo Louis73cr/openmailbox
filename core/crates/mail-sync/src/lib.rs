@@ -43,6 +43,16 @@ pub enum Destination {
 }
 
 /// Where a move left the messages. `target_mailbox_id` is `None` when they were deleted for good.
+/// A message waiting in the outbox for its time (undo window or scheduled send).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledSend {
+    pub id: i64,
+    pub account_id: String,
+    pub send_at: i64,
+    pub recipients: Vec<String>,
+    pub subject: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relocation {
     pub email_ids: Vec<i64>,
@@ -334,6 +344,65 @@ impl Engine {
             .await
     }
 
+    /// A new folder of `account_id`, under `parent_mailbox_id` or at the top.
+    pub async fn create_folder(
+        &self,
+        account_id: &str,
+        name: &str,
+        parent_mailbox_id: Option<i64>,
+    ) -> Result<Mailbox> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().any(|c| c.is_control()) {
+            return Err(Error::InvalidInput("invalid folder name".into()));
+        }
+        let account = self.store.account(account_id)?;
+        let parent = match parent_mailbox_id {
+            Some(id) => {
+                let parent = self.store.mailbox(id)?;
+                if parent.account_id != account.id {
+                    return Err(Error::InvalidInput("the parent folder is in another account".into()));
+                }
+                Some(parent)
+            }
+            None => None,
+        };
+        if account.is_pop3() {
+            return self.create_local_folder(&account.id, name, parent);
+        }
+        let parent = parent.map(|parent| parent.remote_name);
+        let name = name.to_owned();
+        let remote_name = self
+            .request(&account.id, |reply| Command::CreateFolder { name, parent, reply })
+            .await?;
+        self.store
+            .list_mailboxes(Some(&account.id))?
+            .into_iter()
+            .find(|mailbox| mailbox.remote_name == remote_name)
+            .ok_or(Error::NotFound)
+    }
+
+    /// A POP3 account's folder, which exists only here (POP3 has none on the server).
+    fn create_local_folder(&self, account_id: &str, name: &str, parent: Option<Mailbox>) -> Result<Mailbox> {
+        if name.contains('/') {
+            return Err(Error::InvalidInput("a folder name cannot contain /".into()));
+        }
+        let (remote_name, depth) = match &parent {
+            Some(parent) => (format!("{}/{name}", parent.remote_name), parent.depth + 1),
+            None => (name.to_owned(), 0),
+        };
+        let find = || -> Result<Option<Mailbox>> {
+            Ok(self.store.list_mailboxes(Some(account_id))?.into_iter().find(|m| m.remote_name.eq_ignore_ascii_case(&remote_name)))
+        };
+        if let Some(existing) = find()? {
+            return Ok(existing);
+        }
+        let mut mailboxes = worker::pop3_mailboxes(&self.store, account_id)?;
+        mailboxes.push(mail_model::RemoteMailbox { remote_name: remote_name.clone(), name: name.to_owned(), depth, role: None, selectable: true });
+        self.store.replace_mailboxes(account_id, &mailboxes)?;
+        self.events.emit(CoreEvent::AccountsChanged);
+        find()?.ok_or(Error::NotFound)
+    }
+
     pub async fn save_attachment(
         &self,
         email_id: i64,
@@ -471,12 +540,43 @@ impl Engine {
     }
 
     pub fn send(&self, draft: Draft) -> Result<()> {
-        self.queue_send(draft, true)
+        self.queue_send(draft, true, 0).map(|_| ())
+    }
+
+    /// Sends no sooner than `send_at` (epoch ms): a few seconds to undo, or a scheduled send.
+    /// Returns the id [`Engine::cancel_send`] takes.
+    pub fn send_later(&self, draft: Draft, send_at: i64) -> Result<i64> {
+        self.queue_send(draft, true, send_at)
+    }
+
+    /// Takes a queued message back; `false` when it is already on its way.
+    pub fn cancel_send(&self, id: i64) -> Result<bool> {
+        self.store.cancel_operation(id, "send")
+    }
+
+    /// The messages waiting to be sent, soonest first.
+    pub fn scheduled_sends(&self) -> Result<Vec<ScheduledSend>> {
+        Ok(self
+            .store
+            .scheduled_operations("send")?
+            .into_iter()
+            .filter_map(|waiting| {
+                let Ok(Operation::Send { raw, recipients, .. }) = serde_json::from_str(&waiting.payload) else { return None };
+                let header = raw.split("\r\n\r\n").next().unwrap_or_default();
+                Some(ScheduledSend {
+                    id: waiting.id,
+                    account_id: waiting.account_id,
+                    send_at: waiting.run_at,
+                    recipients,
+                    subject: mail_mime::parse_summary(header.as_bytes(), b"").subject,
+                })
+            })
+            .collect())
     }
 
     /// Queues the message; `remember_recipients` ranks them in suggestions, which list addresses
     /// written to only to unsubscribe must not be.
-    fn queue_send(&self, draft: Draft, remember_recipients: bool) -> Result<()> {
+    fn queue_send(&self, draft: Draft, remember_recipients: bool, not_before: i64) -> Result<i64> {
         if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
             return Err(Error::InvalidInput("no recipient".into()));
         }
@@ -522,7 +622,7 @@ impl Engine {
         })?;
         let raw = String::from_utf8(built.raw)
             .map_err(|_| Error::InvalidInput("message is not 7-bit safe".into()))?;
-        operations::enqueue(
+        let id = operations::enqueue_at(
             &self.store,
             &account.id,
             &Operation::Send {
@@ -530,6 +630,7 @@ impl Engine {
                 envelope_from: built.envelope_from,
                 recipients: built.recipients,
             },
+            not_before,
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {
             self.set_keywords(&[email_id], &[Keyword::Answered], &[])?;
@@ -545,12 +646,51 @@ impl Engine {
             self.store.record_sent(&recipients, now_millis())?;
         }
         self.dispatch(&account.id, Command::DrainOperations);
-        Ok(())
+        Ok(id)
     }
 
     /// One-click unsubscribe when the list offers it, then a mail to the list's address, and as a
-    /// last resort the list's web page, which the app opens.
+    /// last resort the list's web page, which the app opens. From then on the sender's mail goes
+    /// to Junk ([`Engine::cancel_unsubscribe`] lets it back).
     pub fn unsubscribe(&self, email_id: i64) -> Result<UnsubscribeOutcome> {
+        let outcome = self.leave_list(email_id)?;
+        self.store.record_unsubscribe(email_id, now_millis())?;
+        Ok(outcome)
+    }
+
+    /// `(since, received_at)` of `email_id` when the user left its sender's list.
+    pub fn unsubscribe_status(&self, email_id: i64) -> Result<Option<(i64, i64)>> {
+        self.store.unsubscribe_of(email_id)
+    }
+
+    /// The lists the user gets mail from, the biggest first.
+    pub fn subscriptions(&self, account_id: Option<&str>, limit: u32) -> Result<Vec<mail_store::Subscription>> {
+        self.store.subscriptions(account_id, limit)
+    }
+
+    pub fn top_senders(&self, mailbox_id: i64, limit: u32) -> Result<Vec<mail_store::SenderCount>> {
+        self.store.top_senders(mailbox_id, limit)
+    }
+
+    pub fn sender_threads(&self, mailbox_id: i64, sender: &str) -> Result<Vec<i64>> {
+        self.store.sender_threads(mailbox_id, sender)
+    }
+
+    /// The senders whose mail goes to Junk since the user left their list.
+    pub fn blocked_senders(&self) -> Result<Vec<(String, String, i64)>> {
+        self.store.blocked_senders()
+    }
+
+    pub fn unblock_sender(&self, account_id: &str, email: &str) -> Result<()> {
+        self.store.unblock_sender(account_id, email)
+    }
+
+    /// The sender of `email_id` reaches the inbox again.
+    pub fn cancel_unsubscribe(&self, email_id: i64) -> Result<()> {
+        self.store.forget_unsubscribe(email_id)
+    }
+
+    fn leave_list(&self, email_id: i64) -> Result<UnsubscribeOutcome> {
         let not_a_list = || Error::InvalidInput("not from a mailing list".into());
         let unsubscribe = self
             .store
@@ -563,7 +703,7 @@ impl Engine {
             return Ok(UnsubscribeOutcome::Done);
         }
         if let Some(mailto) = unsubscribe.mailto.as_deref() {
-            self.queue_send(self.unsubscribe_draft(email_id, mailto)?, false)?;
+            self.queue_send(self.unsubscribe_draft(email_id, mailto)?, false, 0)?;
             return Ok(UnsubscribeOutcome::Done);
         }
         unsubscribe
@@ -1259,6 +1399,23 @@ mod tests {
     }
 
     #[test]
+    fn a_later_send_waits_can_be_cancelled_and_does_not_hold_the_flags_sync() {
+        let fixture = Fixture::new(STANDARD);
+        let tomorrow = now_millis() + 86_400_000;
+        let id = fixture.engine.send_later(draft_with(vec![]), tomorrow).unwrap();
+        let scheduled = fixture.engine.scheduled_sends().unwrap();
+        assert_eq!(scheduled.len(), 1);
+        assert_eq!((scheduled[0].id, scheduled[0].send_at), (id, tomorrow));
+        assert_eq!(scheduled[0].subject.as_deref(), Some("Documents"));
+        assert_eq!(scheduled[0].recipients, ["bob@example.org"]);
+        assert!(fixture.engine.store.due_operations("alice", now_millis()).unwrap().is_empty());
+        assert!(!fixture.engine.store.has_pending_operations("alice").unwrap());
+        assert!(fixture.engine.cancel_send(id).unwrap());
+        assert!(!fixture.engine.cancel_send(id).unwrap());
+        assert!(fixture.engine.scheduled_sends().unwrap().is_empty());
+    }
+
+    #[test]
     fn send_from_an_identity_uses_it_as_sender_and_envelope() {
         let fixture = Fixture::new(STANDARD);
         let mut draft = draft_with(vec![]);
@@ -1354,6 +1511,66 @@ mod tests {
         assert_eq!(outcome, UnsubscribeOutcome::Done);
         assert!(request.starts_with("POST /u?id=1 "));
         assert!(request.ends_with("List-Unsubscribe=One-Click"));
+    }
+
+    #[test]
+    fn a_pop3_account_gets_local_folders_that_survive_a_new_listing() {
+        let fixture = Fixture::new(STANDARD);
+        let store = &fixture.engine.store;
+        let mut bob = account("bob");
+        bob.receiving = mail_model::Receiving::Pop3 { leave_on_server: true };
+        store.insert_account(&bob).unwrap();
+        store.replace_mailboxes("bob", &worker::pop3_mailboxes(store, "bob").unwrap()).unwrap();
+        deliver_to(store, "bob", 1, 1_000, false);
+        let inbox = store.mailbox_by_role("bob", MailboxRole::Inbox).unwrap().unwrap().id;
+
+        let run = |name: &str, parent| fixture._runtime.block_on(fixture.engine.create_folder("bob", name, parent)).unwrap();
+        let gitea = run("Gitea", None);
+        let nested = run("Bots", Some(gitea.id));
+        assert_eq!(nested.parent_id, Some(gitea.id));
+        assert_eq!(run("gitea", None).id, gitea.id, "made once");
+        let email = store.thread_email_ids(inbox, fixture.threads(inbox)[0]).unwrap();
+        fixture.engine.move_emails(&email, inbox, Destination::Mailbox(gitea.id), Duration::ZERO).unwrap();
+        assert!(store.waiting_operations("bob", "move").unwrap().is_empty(), "nothing to do on a POP3 server");
+
+        // The worker lists a POP3 account's folders again when it starts.
+        store.replace_mailboxes("bob", &worker::pop3_mailboxes(store, "bob").unwrap()).unwrap();
+        assert_eq!(fixture.threads(gitea.id).len(), 1, "the folder and its mail are kept");
+        assert!(fixture.threads(inbox).is_empty());
+    }
+
+    #[test]
+    fn a_sender_writing_after_the_unsubscribe_is_junk_until_let_back() {
+        let fixture = Fixture::new(STANDARD);
+        let inbox = fixture.id(MailboxRole::Inbox);
+        let email_id = newsletter(
+            &fixture,
+            Unsubscribe {
+                https_url: None,
+                mailto: Some("mailto:leave@x.example".into()),
+                one_click: false,
+            },
+        );
+        fixture.engine.unsubscribe(email_id).unwrap();
+        let (since, _) = fixture.engine.unsubscribe_status(email_id).unwrap().unwrap();
+        fixture.deliver_at(10, since + 60_000, false);
+
+        let store = &fixture.engine.store;
+        let later = store.unsubscribed_arrivals(inbox, &[9, 10]).unwrap();
+        assert_eq!(later.len(), 1, "only the mail sent after leaving");
+        let (_, received_at) = fixture.engine.unsubscribe_status(later[0]).unwrap().unwrap();
+        assert!(received_at > since);
+
+        fixture.engine.cancel_unsubscribe(email_id).unwrap();
+        assert!(fixture.engine.unsubscribe_status(email_id).unwrap().is_none());
+        assert!(store.unsubscribed_arrivals(inbox, &[10]).unwrap().is_empty());
+        // Listed in the settings, and let back from there too.
+        fixture.engine.unsubscribe(email_id).unwrap();
+        let blocked = fixture.engine.blocked_senders().unwrap();
+        assert_eq!(blocked.len(), 1);
+        fixture.engine.unblock_sender(&blocked[0].0, &blocked[0].1).unwrap();
+        assert!(fixture.engine.blocked_senders().unwrap().is_empty());
+        assert!(fixture.engine.unsubscribe_status(email_id).unwrap().is_none());
     }
 
     #[test]

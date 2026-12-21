@@ -615,6 +615,34 @@ impl ImapConnection {
         Ok(())
     }
 
+    /// The server's hierarchy separator, "/" when it has none.
+    pub async fn delimiter(&mut self) -> Result<String> {
+        let names: Vec<_> = timed(async {
+            self.session
+                .list(Some(""), Some(""))
+                .await?
+                .try_collect()
+                .await
+        })
+        .await?;
+        Ok(names
+            .first()
+            .and_then(|name| name.delimiter())
+            .unwrap_or("/")
+            .to_owned())
+    }
+
+    /// `name` (any text) under `parent` (a remote name) or at the top; returns its remote name.
+    pub async fn create_folder(&mut self, name: &str, parent: Option<&str>) -> Result<String> {
+        let leaf = utf7_imap::encode_utf7_imap(name.to_owned());
+        let remote_name = match parent {
+            Some(parent) => format!("{parent}{}{leaf}", self.delimiter().await?),
+            None => leaf,
+        };
+        self.create_mailbox(&remote_name).await?;
+        Ok(remote_name)
+    }
+
     pub async fn create_mailbox(&mut self, remote_name: &str) -> Result<()> {
         timed(self.session.create(remote_name)).await
     }

@@ -89,6 +89,15 @@ struct Sink(broadcast::Sender<String>);
 
 impl EventListener for Sink {
     fn on_event(&self, event: CoreEvent) {
+        // Failures in the server's logs too: no tab may be open to show them.
+        match &event {
+            CoreEvent::SyncState { account_id, status: mail_ffi::SyncStatus::Failed { message, .. } } => {
+                eprintln!("sync failed for account {account_id}: {message}")
+            }
+            CoreEvent::AuthRequired { account_id } => eprintln!("account {account_id}: password refused"),
+            CoreEvent::OpFailed { account_id, message } => eprintln!("operation failed for account {account_id}: {message}"),
+            _ => {}
+        }
         let _ = self.0.send(serde_json::to_string(&event).unwrap());
     }
 }
@@ -808,6 +817,14 @@ async fn dispatch(user: &UserCore, method: &str, args: Vec<Value>) -> Result<Res
         "checkNewMail" => reply(core.check_new_mail(arg(a)?).await),
         "body" => reply(core.body(arg(a)?).await),
         "unsubscribe" => reply(core.unsubscribe(arg(a)?).await),
+        "unsubscribeStatus" => reply(core.unsubscribe_status(arg(a)?).await),
+        "cancelUnsubscribe" => reply(core.cancel_unsubscribe(arg(a)?).await),
+        "blockedSenders" => reply(core.blocked_senders().await),
+        "unblockSender" => reply(core.unblock_sender(arg(a)?, arg(a)?).await),
+        "createFolder" => reply(core.create_folder(arg(a)?, arg(a)?, arg(a)?).await),
+        "subscriptions" => reply(core.subscriptions(arg(a)?, arg(a)?).await),
+        "topSenders" => reply(core.top_senders(arg(a)?, arg(a)?).await),
+        "senderThreads" => reply(core.sender_threads(arg(a)?, arg(a)?).await),
         "suggestAddresses" => reply(core.suggest_addresses(arg(a)?, arg(a)?).await),
         "search" => reply(core.search(arg(a)?, arg(a)?, arg(a)?).await),
         "setSenderCategory" => reply(core.set_sender_category(arg(a)?, arg(a)?).await),
@@ -830,6 +847,17 @@ async fn dispatch(user: &UserCore, method: &str, args: Vec<Value>) -> Result<Res
             }
             reply(result)
         }
+        "sendLater" => {
+            let draft: Draft = arg(a)?;
+            let uploads = user.uploads();
+            if !draft.attachments.iter().all(|file| inside(&file.path, &uploads)) {
+                return Err(fail(StatusCode::FORBIDDEN, "attachment outside uploads"));
+            }
+            // The uploads stay (swept once stale): after an undo the same draft is sent again.
+            reply(core.send_later(draft, arg(a)?).await)
+        }
+        "cancelSend" => reply(core.cancel_send(arg(a)?).await),
+        "scheduledSends" => reply(core.scheduled_sends().await),
         "syncNow" => {
             core.sync_now(arg(a)?);
             reply(Ok(()))

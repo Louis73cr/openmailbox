@@ -337,6 +337,50 @@ pub struct Unsubscribe {
     pub one_click: bool,
 }
 
+/// A list the user gets mail from (see `MailCore::subscriptions`).
+#[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct Subscription {
+    pub account_id: String,
+    pub sender: String,
+    pub count: u32,
+    pub last_received_at: f64,
+    pub one_click: bool,
+    pub email_id: String,
+    pub thread_id: String,
+    pub mailbox_id: String,
+    pub unsubscribed_since: Option<f64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct SenderCount {
+    pub sender: String,
+    pub threads: u32,
+    pub subjects: Vec<String>,
+}
+
+/// The user left this sender's list at `since` (ms); `ignored`: this email came after, so the
+/// sender did not honour it (it went to Junk).
+#[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct UnsubscribeStatus {
+    pub since: f64,
+    pub ignored: bool,
+}
+
 #[derive(Debug, Clone, uniffi::Enum)]
 #[cfg_attr(
     feature = "serde",
@@ -417,6 +461,34 @@ impl Destination {
             Destination::Trash => mail_sync::Destination::Trash,
         })
     }
+}
+
+/// A sender whose list the user left: its mail goes to Junk.
+#[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct BlockedSender {
+    pub account_id: String,
+    pub email: String,
+    pub since: f64,
+}
+
+/// A message waiting in the outbox (undo window or scheduled send).
+#[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct ScheduledSend {
+    pub id: String,
+    pub account_id: String,
+    pub send_at: f64,
+    pub recipients: Vec<String>,
+    pub subject: Option<String>,
 }
 
 /// Where a move left the messages; `target_mailbox_id` is absent when they were deleted for good.
@@ -1007,6 +1079,82 @@ impl MailCore {
             .into())
     }
 
+    /// When the user left the list of this email's sender; `None`: never (or let it back).
+    pub async fn unsubscribe_status(&self, email_id: String) -> CoreResult<Option<UnsubscribeStatus>> {
+        let email_id = parse_id(&email_id)?;
+        self.blocking(move |engine| {
+            engine.unsubscribe_status(email_id).map(|status| {
+                status.map(|(since, received_at)| UnsubscribeStatus {
+                    since: since as f64,
+                    ignored: received_at > since,
+                })
+            })
+        })
+        .await
+    }
+
+    /// A new folder of the account, under `parent_mailbox_id` or at the top.
+    pub async fn create_folder(&self, account_id: String, name: String, parent_mailbox_id: Option<String>) -> CoreResult<Mailbox> {
+        let parent = parent_mailbox_id.as_deref().map(parse_id).transpose()?;
+        Ok(self
+            .asynchronous(async move |engine| engine.create_folder(&account_id, &name, parent).await)
+            .await?
+            .into())
+    }
+
+    /// The lists the user gets mail from (every folder, Trash included), the biggest first.
+    pub async fn subscriptions(&self, account_id: Option<String>, limit: u32) -> CoreResult<Vec<Subscription>> {
+        let found = self.blocking(move |engine| engine.subscriptions(account_id.as_deref(), limit)).await?;
+        Ok(found
+            .into_iter()
+            .map(|s| Subscription {
+                account_id: s.account_id,
+                sender: s.sender,
+                count: s.count,
+                last_received_at: s.last_received_at as f64,
+                one_click: s.one_click,
+                email_id: s.email_id.to_string(),
+                thread_id: s.thread_id.to_string(),
+                mailbox_id: s.mailbox_id.to_string(),
+                unsubscribed_since: s.unsubscribed_since.map(|since| since as f64),
+            })
+            .collect())
+    }
+
+    /// The senders of a folder by number of conversations, with a few subjects.
+    pub async fn top_senders(&self, mailbox_id: String, limit: u32) -> CoreResult<Vec<SenderCount>> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        let found = self.blocking(move |engine| engine.top_senders(mailbox_id, limit)).await?;
+        Ok(found.into_iter().map(|s| SenderCount { sender: s.sender, threads: s.threads, subjects: s.subjects }).collect())
+    }
+
+    /// The conversations of a folder with a message from this exact address.
+    pub async fn sender_threads(&self, mailbox_id: String, sender: String) -> CoreResult<Vec<String>> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        let found = self.blocking(move |engine| engine.sender_threads(mailbox_id, &sender)).await?;
+        Ok(found.into_iter().map(|id| id.to_string()).collect())
+    }
+
+    /// The sender of this email reaches the inbox again.
+    /// Senders whose mail goes to Junk since the user left their list, the latest first.
+    pub async fn blocked_senders(&self) -> CoreResult<Vec<BlockedSender>> {
+        let senders = self.blocking(|engine| engine.blocked_senders()).await?;
+        Ok(senders
+            .into_iter()
+            .map(|(account_id, email, since)| BlockedSender { account_id, email, since: since as f64 })
+            .collect())
+    }
+
+    /// `email` reaches `account_id`'s inbox again.
+    pub async fn unblock_sender(&self, account_id: String, email: String) -> CoreResult<()> {
+        self.blocking(move |engine| engine.unblock_sender(&account_id, &email)).await
+    }
+
+    pub async fn cancel_unsubscribe(&self, email_id: String) -> CoreResult<()> {
+        let email_id = parse_id(&email_id)?;
+        self.blocking(move |engine| engine.cancel_unsubscribe(email_id)).await
+    }
+
     pub async fn unsubscribe(&self, email_id: String) -> CoreResult<UnsubscribeOutcome> {
         let email_id = parse_id(&email_id)?;
         self.blocking(move |engine| {
@@ -1130,7 +1278,45 @@ impl MailCore {
     }
 
     pub async fn send(&self, draft: Draft) -> CoreResult<()> {
-        let draft = mail_model::Draft {
+        let draft = model_draft(draft)?;
+        self.blocking(move |engine| engine.send(draft)).await
+    }
+
+    /// Sends no sooner than `send_at_ms` (epoch ms): an undo window or a scheduled send.
+    /// Returns the id `cancel_send` takes.
+    pub async fn send_later(&self, draft: Draft, send_at_ms: f64) -> CoreResult<String> {
+        let draft = model_draft(draft)?;
+        let id = self.blocking(move |engine| engine.send_later(draft, send_at_ms as i64)).await?;
+        Ok(id.to_string())
+    }
+
+    /// `false` when the message is already on its way.
+    pub async fn cancel_send(&self, id: String) -> CoreResult<bool> {
+        let id = parse_id(&id)?;
+        self.blocking(move |engine| engine.cancel_send(id)).await
+    }
+
+    pub async fn scheduled_sends(&self) -> CoreResult<Vec<ScheduledSend>> {
+        let sends = self.blocking(|engine| engine.scheduled_sends()).await?;
+        Ok(sends
+            .into_iter()
+            .map(|send| ScheduledSend {
+                id: send.id.to_string(),
+                account_id: send.account_id,
+                send_at: send.send_at as f64,
+                recipients: send.recipients,
+                subject: send.subject,
+            })
+            .collect())
+    }
+
+    pub fn sync_now(&self, account_id: Option<String>) {
+        self.engine.sync_now(account_id.as_deref());
+    }
+}
+
+fn model_draft(draft: Draft) -> CoreResult<mail_model::Draft> {
+    Ok(mail_model::Draft {
             account_id: draft.account_id,
             to: convert_all(draft.to),
             cc: convert_all(draft.cc),
@@ -1153,13 +1339,11 @@ impl MailCore {
                 })
                 .collect(),
             from: draft.from.map(Into::into),
-        };
-        self.blocking(move |engine| engine.send(draft)).await
-    }
+    })
+}
 
-    pub fn sync_now(&self, account_id: Option<String>) {
-        self.engine.sync_now(account_id.as_deref());
-    }
+#[uniffi::export]
+impl MailCore {
 
     pub async fn open_mailbox(&self, mailbox_id: String) -> CoreResult<()> {
         let mailbox_id = parse_id(&mailbox_id)?;

@@ -53,6 +53,11 @@ pub enum Command {
         directory: PathBuf,
         reply: oneshot::Sender<Result<String>>,
     },
+    CreateFolder {
+        name: String,
+        parent: Option<String>,
+        reply: oneshot::Sender<Result<String>>,
+    },
     DrainOperations,
     Disconnect,
     SyncInboxes {
@@ -208,6 +213,17 @@ impl Worker {
                 }
                 let _ = reply.send(result);
             }
+            Command::CreateFolder {
+                name,
+                parent,
+                reply,
+            } => {
+                let result = self.create_folder(&name, parent.as_deref()).await;
+                if let Err(error) = &result {
+                    self.forget_connection_on(error);
+                }
+                let _ = reply.send(result);
+            }
             Command::SaveAttachment {
                 email_id,
                 index,
@@ -230,13 +246,49 @@ impl Worker {
         }
     }
 
+    /// New mail from a list the user left goes to Junk, on the server too.
+    // ponytail: IMAP inboxes only; POP3 downloads would need the same check after storing.
+    async fn junk_unsubscribed(&mut self, inbox: i64, messages: &[FetchedMessage]) -> Result<()> {
+        let uids: Vec<u32> = messages.iter().map(|message| message.uid).collect();
+        let found = self.store.unsubscribed_arrivals(inbox, &uids)?;
+        let Some(junk) = self.store.mailbox_by_role(&self.account.id, MailboxRole::Junk)? else {
+            return Ok(());
+        };
+        if found.is_empty() {
+            return Ok(());
+        }
+        let sources = self.store.move_emails(&found, inbox, Some(junk.id))?;
+        crate::operations::enqueue_relocation(&self.store, &self.account.id, sources, Some(junk.id), now_millis())?;
+        self.events.mailboxes_changed([inbox, junk.id]);
+        if let Err(error) = self.drain_operations().await {
+            self.report(error);
+        }
+        Ok(())
+    }
+
+    /// As `serve_urgent`, inside a drain: another drain request waits its turn.
+    async fn serve_urgent_between_operations(&mut self) {
+        while let Ok(command) = self.receiver.try_recv() {
+            match command {
+                command @ (Command::FetchBody { .. }
+                | Command::SaveAttachment { .. }
+                | Command::CreateFolder { .. }) => {
+                    Box::pin(self.handle_urgent(command)).await
+                }
+                other => self.deferred.push_back(other),
+            }
+        }
+    }
+
     async fn serve_urgent(&mut self) {
         while let Ok(command) = self.receiver.try_recv() {
             match command {
                 Command::DrainOperations => {
                     let _ = self.drain_operations().await;
                 }
-                command @ (Command::FetchBody { .. } | Command::SaveAttachment { .. }) => {
+                command @ (Command::FetchBody { .. }
+                | Command::SaveAttachment { .. }
+                | Command::CreateFolder { .. }) => {
                     self.handle_urgent(command).await
                 }
                 other => self.deferred.push_back(other),
@@ -377,7 +429,7 @@ impl Worker {
     async fn sync_pop3(&mut self, leave_on_server: bool) -> Result<()> {
         if self.mailbox_list_refreshed_at.is_none() {
             self.store
-                .replace_mailboxes(&self.account.id, &pop3_mailboxes())?;
+                .replace_mailboxes(&self.account.id, &pop3_mailboxes(&self.store, &self.account.id)?)?;
             self.mailbox_list_refreshed_at = Some(Instant::now());
             self.events.emit(CoreEvent::AccountsChanged);
         }
@@ -459,6 +511,16 @@ impl Worker {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
             .ok_or(Error::Auth)
+    }
+
+    /// Creates the folder on the server, then lists the folders again; returns its remote name.
+    async fn create_folder(&mut self, name: &str, parent: Option<&str>) -> Result<String> {
+        let mut connection = self.take_connection().await?;
+        let created = connection.create_folder(name, parent).await;
+        self.keep_connection(connection);
+        let remote_name = created?;
+        self.refresh_mailbox_list().await?;
+        Ok(remote_name)
     }
 
     async fn refresh_mailbox_list(&mut self) -> Result<()> {
@@ -658,6 +720,9 @@ impl Worker {
             self.store
                 .insert_messages(&self.account.id, mailbox.id, &messages)?;
             self.events.mailboxes_changed([mailbox.id]);
+            if mailbox.role == Some(MailboxRole::Inbox) {
+                self.junk_unsubscribed(mailbox.id, &messages).await?;
+            }
             self.serve_urgent().await;
         }
         if unfinished {
@@ -775,7 +840,10 @@ impl Worker {
                     .fail_operation(pending.id, "unreadable operation")?;
                 continue;
             };
-            match self.execute(&operation, &mut changed_mailboxes).await {
+            let result = self.execute(&operation, &mut changed_mailboxes).await;
+            // A long queue (bulk moves) must not hold up a body, an attachment or a new folder.
+            self.serve_urgent_between_operations().await;
+            match result {
                 Ok(()) => self.store.complete_operation(pending.id)?,
                 Err(error @ (Error::Network(_) | Error::Auth)) => {
                     let attempts = pending.attempts + 1;
@@ -967,9 +1035,21 @@ impl Worker {
     }
 }
 
-/// The folders of a POP3 account, which exist only on this device.
-fn pop3_mailboxes() -> Vec<RemoteMailbox> {
-    [
+/// The folders of a POP3 account, which exist only on this device: the standard ones, and
+/// those the user made (kept, with their mail, when the list is rebuilt).
+pub(crate) fn pop3_mailboxes(store: &Store, account_id: &str) -> Result<Vec<RemoteMailbox>> {
+    let made = store
+        .list_mailboxes(Some(account_id))?
+        .into_iter()
+        .filter(|mailbox| mailbox.role.is_none())
+        .map(|mailbox| RemoteMailbox {
+            remote_name: mailbox.remote_name,
+            name: mailbox.name,
+            depth: mailbox.depth,
+            role: None,
+            selectable: true,
+        });
+    Ok([
         ("INBOX", "Inbox", MailboxRole::Inbox),
         ("Sent", "Sent", MailboxRole::Sent),
         ("Drafts", "Drafts", MailboxRole::Drafts),
@@ -985,7 +1065,8 @@ fn pop3_mailboxes() -> Vec<RemoteMailbox> {
         role: Some(role),
         selectable: true,
     })
-    .collect()
+    .chain(made)
+    .collect())
 }
 
 fn fetched_message(summary: proto_imap::FetchedSummary) -> FetchedMessage {

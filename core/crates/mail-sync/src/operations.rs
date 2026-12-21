@@ -215,8 +215,13 @@ pub fn held_uids(store: &Store, account_id: &str, mailbox_id: i64) -> Result<Has
 }
 
 pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result<()> {
-    store.enqueue_operation(account_id, operation.kind(), &serialize(operation), &[], 0)?;
+    enqueue_at(store, account_id, operation, 0)?;
     Ok(())
+}
+
+/// Runs no sooner than `not_before` (epoch ms); returns the operation's id.
+pub fn enqueue_at(store: &Store, account_id: &str, operation: &Operation, not_before: i64) -> Result<i64> {
+    store.enqueue_operation(account_id, operation.kind(), &serialize(operation), &[], not_before)
 }
 
 fn serialize(operation: &Operation) -> String {

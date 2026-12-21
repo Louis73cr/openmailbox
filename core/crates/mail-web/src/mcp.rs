@@ -31,7 +31,11 @@ const MAX_LIMIT: u64 = 50;
 const MAX_BODY_CHARS: usize = 20_000;
 const CONSENT_TTL: Duration = Duration::from_secs(10 * 60);
 const CODE_TTL: Duration = Duration::from_secs(5 * 60);
-pub const SCOPES: [&str; 3] = ["read", "organize", "send"];
+pub const SCOPES: [&str; 4] = ["read", "organize", "send", "unsubscribe"];
+/// Conversations one bulk move may touch.
+const MAX_BULK: usize = 500;
+/// How deep search_mail can page.
+const MAX_SEARCH: u64 = 2000;
 
 // ---------------------------------------------------------------- grants
 
@@ -190,20 +194,24 @@ fn tools(scopes: &[String]) -> Value {
         }),
         json!({
             "name": "list_messages",
-            "description": "Latest conversations of a folder, or of every inbox when mailbox_id is omitted.",
+            "description": "Conversations of a folder, or of every inbox when mailbox_id is omitted, newest first. Returns { messages, next_cursor }: pass next_cursor back as cursor for the next page (null when done).",
             "inputSchema": { "type": "object", "properties": {
                 "mailbox_id": { "type": "string", "description": "From list_mailboxes; omit for all inboxes." },
                 "unread_only": { "type": "boolean" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": 20 },
+                "cursor": { "type": "string", "description": "next_cursor of the previous page." },
             } },
             "annotations": read_only,
         }),
         json!({
             "name": "search_mail",
-            "description": "Full-text search over every folder (sender, subject, body).",
-            "inputSchema": { "type": "object", "required": ["query"], "properties": {
+            "description": "Full-text search (sender, subject, body), in every folder or one. `from` keeps only messages from that exact address (query may then be omitted). Returns { messages, next_offset }: pass next_offset back as offset for more (null when done).",
+            "inputSchema": { "type": "object", "properties": {
                 "query": { "type": "string" },
+                "from": { "type": "string", "description": "Exact sender address." },
+                "mailbox_id": { "type": "string", "description": "Only this folder (list_mailboxes)." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": 20 },
+                "offset": { "type": "integer", "minimum": 0, "maximum": MAX_SEARCH, "default": 0 },
             } },
             "annotations": read_only,
         }),
@@ -213,7 +221,27 @@ fn tools(scopes: &[String]) -> Value {
             "inputSchema": { "type": "object", "required": ["thread_id"], "properties": { "thread_id": thread["thread_id"] } },
             "annotations": read_only,
         }),
+        json!({
+            "name": "top_senders",
+            "description": "The senders of a folder by number of conversations, with up to 3 recent subjects each: to sort a big folder by sender without reading it.",
+            "inputSchema": { "type": "object", "required": ["mailbox_id"], "properties": {
+                "mailbox_id": thread["mailbox_id"],
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },
+            } },
+            "annotations": read_only,
+        }),
+        json!({
+            "name": "list_subscriptions",
+            "description": "Newsletters and mailing lists the user gets mail from, in every folder (Trash included), biggest first: sender, account, count, last date, one_click (RFC 8058 offered), unsubscribed_since, and a thread_id / mailbox_id example.",
+            "inputSchema": { "type": "object", "properties": {
+                "account": { "type": "string", "description": "Account address (list_mailboxes); omit for all." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 },
+            } },
+            "annotations": read_only,
+        }),
     ];
+    let destination = json!({ "type": "string", "description": "inbox, archive, junk, trash, or a mailbox_id from list_mailboxes." });
+    let moving = json!({ "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false });
     if scopes.iter().any(|s| s == "organize") {
         tools.push(json!({
             "name": "mark_thread",
@@ -229,9 +257,53 @@ fn tools(scopes: &[String]) -> Value {
             "description": "Moves a conversation to inbox, archive, junk, trash, or another folder (its mailbox_id).",
             "inputSchema": { "type": "object", "required": ["thread_id", "mailbox_id", "destination"], "properties": {
                 "thread_id": thread["thread_id"], "mailbox_id": thread["mailbox_id"],
-                "destination": { "type": "string", "description": "inbox, archive, junk, trash, or a mailbox_id from list_mailboxes." },
+                "destination": destination,
             } },
-            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false },
+            "annotations": moving,
+        }));
+        tools.push(json!({
+            "name": "move_threads",
+            "description": format!("Moves up to {MAX_BULK} conversations at once. Returns how many moved and the failures."),
+            "inputSchema": { "type": "object", "required": ["threads", "destination"], "properties": {
+                "threads": { "type": "array", "maxItems": MAX_BULK, "items": { "type": "object", "required": ["thread_id", "mailbox_id"], "properties": {
+                    "thread_id": thread["thread_id"], "mailbox_id": thread["mailbox_id"],
+                } } },
+                "destination": destination,
+            } },
+            "annotations": moving,
+        }));
+        tools.push(json!({
+            "name": "move_by_sender",
+            "description": "Moves every conversation of a folder that has a message from this exact address. Returns how many moved.",
+            "inputSchema": { "type": "object", "required": ["mailbox_id", "from", "destination"], "properties": {
+                "mailbox_id": thread["mailbox_id"],
+                "from": { "type": "string", "description": "Exact sender address." },
+                "destination": destination,
+            } },
+            "annotations": moving,
+        }));
+        tools.push(json!({
+            "name": "create_folder",
+            "description": "Creates a folder in an account (on its mail server), at the top or under another folder. Returns its mailbox_id.",
+            "inputSchema": { "type": "object", "required": ["account", "name"], "properties": {
+                "account": { "type": "string", "description": "Account address (list_mailboxes)." },
+                "name": { "type": "string" },
+                "parent_mailbox_id": { "type": "string", "description": "Folder to create it in; omit for the top level." },
+            } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
+        }));
+    }
+    if scopes.iter().any(|s| s == "unsubscribe") {
+        tools.push(json!({
+            "name": "unsubscribe",
+            "description": "Leaves mailing lists, for each sender (or the list of one conversation): RFC 8058 one-click POST first, else the unsubscribe email from the right account, else returns the https page for the user to open (never followed). The sender's later mail then goes to Junk. Returns one status per sender. Confirm the list with the user first.",
+            "inputSchema": { "type": "object", "properties": {
+                "senders": { "type": "array", "maxItems": 50, "items": { "type": "string" }, "description": "Sender addresses from list_subscriptions." },
+                "account": { "type": "string", "description": "Account address, when a sender writes to several accounts." },
+                "thread_id": { "type": "string", "description": "Instead of senders: the list of this conversation." },
+                "again": { "type": "boolean", "description": "Also senders already left once.", "default": false },
+            } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true },
         }));
     }
     if scopes.iter().any(|s| s == "send") {
@@ -283,6 +355,74 @@ fn addresses(arguments: &Value, key: &str) -> Vec<Value> {
     arguments[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(|email| json!({ "email": email.trim() })).collect()
 }
 
+/// `inbox`, `archive`, `junk`, `trash` or a mailbox id, as the core's `Destination`.
+fn destination(name: &str) -> Value {
+    match name.to_lowercase().as_str() {
+        "inbox" => json!({ "tag": "Inbox" }),
+        "archive" => json!({ "tag": "Archive" }),
+        "junk" | "spam" => json!({ "tag": "Junk" }),
+        "trash" => json!({ "tag": "Trash" }),
+        _ => json!({ "tag": "Mailbox", "inner": { "mailboxId": name } }),
+    }
+}
+
+fn account_by_email<'a>(accounts: &'a Value, email: &str) -> Result<&'a Value, String> {
+    accounts.as_array().into_iter().flatten()
+        .find(|a| a["email"].as_str().is_some_and(|e| e.eq_ignore_ascii_case(email.trim())))
+        .ok_or_else(|| format!("no account {email}"))
+}
+
+/// Leaves the list of each sender (or of one conversation); one status each.
+async fn unsubscribe(user: &UserCore, arguments: &Value) -> Result<Value, String> {
+    let again = arguments["again"].as_bool().unwrap_or(false);
+    // (label, newest email of the list, already left at)
+    let mut targets: Vec<(String, Value, Value)> = vec![];
+    if let Some(thread_id) = arguments["thread_id"].as_str() {
+        let emails = rpc(user, "threadEmails", vec![json!(thread_id), Value::Null]).await?;
+        let email = emails.as_array().and_then(|e| e.last()).ok_or("empty conversation")?;
+        let sender = email["from"][0]["email"].as_str().unwrap_or(thread_id).to_owned();
+        let status = rpc(user, "unsubscribeStatus", vec![email["id"].clone()]).await.unwrap_or(Value::Null);
+        targets.push((sender, email["id"].clone(), status["since"].clone()));
+    } else {
+        let senders: Vec<String> = arguments["senders"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|s| s.trim().to_lowercase()).collect();
+        if senders.is_empty() || senders.len() > 50 {
+            return Err("give 1 to 50 senders, or a thread_id".into());
+        }
+        let accounts = rpc(user, "listAccounts", vec![]).await?;
+        let account = match arguments["account"].as_str() {
+            Some(email) => json!(account_by_email(&accounts, email)?["id"]),
+            None => Value::Null,
+        };
+        let lists = rpc(user, "subscriptions", vec![account, json!(100_000)]).await?;
+        for sender in senders {
+            match lists.as_array().into_iter().flatten().find(|l| l["sender"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&sender))) {
+                Some(list) => targets.push((sender, list["emailId"].clone(), list["unsubscribedSince"].clone())),
+                None => targets.push((sender, Value::Null, Value::Null)),
+            }
+        }
+    }
+    let mut results = vec![];
+    for (sender, email_id, since) in targets {
+        let result = if email_id.is_null() {
+            json!({ "from": sender, "status": "not_a_list" })
+        } else if !since.is_null() && !again {
+            json!({ "from": sender, "status": "already_unsubscribed", "since": since })
+        } else {
+            // The list's links are in the body: fetched first when it never was.
+            let _ = rpc(user, "body", vec![email_id.clone()]).await;
+            match rpc(user, "unsubscribe", vec![email_id]).await {
+                Ok(outcome) if outcome["tag"] == "OpenInBrowser" => {
+                    json!({ "from": sender, "status": "open_url", "url": outcome["inner"]["url"], "note": "The list only offers a web page: the user opens it. Its later mail goes to Junk." })
+                }
+                Ok(_) => json!({ "from": sender, "status": "unsubscribed" }),
+                Err(error) => json!({ "from": sender, "status": "failed", "error": error }),
+            }
+        };
+        results.push(result);
+    }
+    Ok(json!(results))
+}
+
 async fn call(user: &UserCore, tool: &str, arguments: &Value) -> Result<String, String> {
     let result = match tool {
         "list_mailboxes" => {
@@ -304,26 +444,96 @@ async fn call(user: &UserCore, tool: &str, arguments: &Value) -> Result<String, 
             };
             let filter = json!({ "unread": arguments["unread_only"].as_bool().unwrap_or(false), "flagged": false, "toMe": false, "ccMe": false,
                 "withAttachment": false, "since": null, "accountIds": [], "keepThreadIds": [] });
-            let page = rpc(user, "listThreads", vec![scope, filter, Value::Null, Value::Null, json!(limit(arguments))]).await?;
-            json!(page["threads"].as_array().into_iter().flatten().map(|thread| {
+            let cursor = arguments["cursor"].as_str().map_or(Value::Null, |c| json!(c));
+            let page = rpc(user, "listThreads", vec![scope, filter, Value::Null, cursor, json!(limit(arguments))]).await?;
+            let messages: Vec<Value> = page["threads"].as_array().into_iter().flatten().map(|thread| {
                 let mut line = summary(&thread["latest"]);
                 line["messages"] = thread["messageCount"].clone();
                 line["mailbox_id"] = thread["mailboxId"].clone();
                 line
-            }).collect::<Vec<_>>())
+            }).collect();
+            json!({ "messages": messages, "next_cursor": page["nextCursor"] })
         }
         "search_mail" => {
-            let query = text(arguments, "query")?;
-            if query.trim().is_empty() {
-                return Err("query is required".into());
-            }
-            let hits = rpc(user, "search", vec![json!(query), json!(limit(arguments)), json!([])]).await?;
-            json!(hits.as_array().into_iter().flatten().map(|hit| {
+            let from = arguments["from"].as_str().map(|f| f.trim().to_lowercase()).filter(|f| !f.is_empty());
+            let query = arguments["query"].as_str().map(str::trim).filter(|q| !q.is_empty()).map(str::to_owned).or_else(|| from.clone());
+            let query = query.ok_or("query or from is required")?;
+            let mailboxes = arguments["mailbox_id"].as_str().map_or(json!([]), |id| json!([id]));
+            let (offset, count) = (arguments["offset"].as_u64().unwrap_or(0).min(MAX_SEARCH), limit(arguments));
+            // ponytail: offsets re-run the search up to offset + limit hits; a core cursor if it gets slow.
+            let hits = rpc(user, "search", vec![json!(query), json!(MAX_SEARCH + MAX_LIMIT), mailboxes]).await?;
+            let matching: Vec<&Value> = hits.as_array().into_iter().flatten().filter(|hit| {
+                from.as_deref().is_none_or(|from| hit["email"]["from"].as_array().into_iter().flatten()
+                    .any(|a| a["email"].as_str().is_some_and(|e| e.eq_ignore_ascii_case(from))))
+            }).collect();
+            let messages: Vec<Value> = matching.iter().skip(offset as usize).take(count as usize).map(|hit| {
                 let mut line = summary(&hit["email"]);
                 line["mailbox_id"] = hit["mailboxId"].clone();
                 line
-            }).collect::<Vec<_>>())
+            }).collect();
+            let next = offset + messages.len() as u64;
+            let next_offset = (next < matching.len() as u64 && next <= MAX_SEARCH).then_some(next);
+            json!({ "messages": messages, "next_offset": next_offset })
         }
+        "top_senders" => {
+            let count = arguments["limit"].as_u64().unwrap_or(50).clamp(1, 200);
+            let senders = rpc(user, "topSenders", vec![json!(text(arguments, "mailbox_id")?), json!(count)]).await?;
+            json!(senders.as_array().into_iter().flatten().map(|s| json!({ "from": s["sender"], "threads": s["threads"], "subjects": s["subjects"] })).collect::<Vec<_>>())
+        }
+        "list_subscriptions" => {
+            let accounts = rpc(user, "listAccounts", vec![]).await?;
+            let account = match arguments["account"].as_str() {
+                Some(email) => json!(account_by_email(&accounts, email)?["id"]),
+                None => Value::Null,
+            };
+            let count = arguments["limit"].as_u64().unwrap_or(100).clamp(1, 500);
+            let found = rpc(user, "subscriptions", vec![account, json!(count)]).await?;
+            json!(found.as_array().into_iter().flatten().map(|s| json!({
+                "from": s["sender"],
+                "domain": s["sender"].as_str().and_then(|e| e.rsplit_once('@')).map(|(_, d)| d),
+                "account": accounts.as_array().into_iter().flatten().find(|a| a["id"] == s["accountId"]).map(|a| a["email"].clone()),
+                "count": s["count"], "last_date": s["lastReceivedAt"], "one_click": s["oneClick"],
+                "unsubscribed_since": s["unsubscribedSince"], "thread_id": s["threadId"], "mailbox_id": s["mailboxId"],
+            })).collect::<Vec<_>>())
+        }
+        "move_threads" => {
+            let destination = destination(&text(arguments, "destination")?);
+            let threads = arguments["threads"].as_array().ok_or("threads is required")?;
+            if threads.len() > MAX_BULK {
+                return Err(format!("at most {MAX_BULK} threads per call"));
+            }
+            let (mut moved, mut failed) = (0, vec![]);
+            for thread in threads {
+                let (Some(thread_id), Some(mailbox_id)) = (thread["thread_id"].as_str(), thread["mailbox_id"].as_str()) else {
+                    failed.push(json!({ "thread": thread, "error": "thread_id and mailbox_id are required" }));
+                    continue;
+                };
+                match rpc(user, "moveThread", vec![json!(mailbox_id), json!(thread_id), destination.clone(), json!(0)]).await {
+                    Ok(_) => moved += 1,
+                    Err(error) => failed.push(json!({ "thread_id": thread_id, "error": error })),
+                }
+            }
+            json!({ "moved": moved, "failed": failed })
+        }
+        "move_by_sender" => {
+            let mailbox_id = text(arguments, "mailbox_id")?;
+            let destination = destination(&text(arguments, "destination")?);
+            let threads = rpc(user, "senderThreads", vec![json!(mailbox_id), json!(text(arguments, "from")?)]).await?;
+            let mut moved = 0;
+            for thread_id in threads.as_array().into_iter().flatten() {
+                rpc(user, "moveThread", vec![json!(mailbox_id), thread_id.clone(), destination.clone(), json!(0)]).await?;
+                moved += 1;
+            }
+            json!({ "moved": moved })
+        }
+        "create_folder" => {
+            let accounts = rpc(user, "listAccounts", vec![]).await?;
+            let account = account_by_email(&accounts, &text(arguments, "account")?)?;
+            let parent = arguments["parent_mailbox_id"].as_str().map_or(Value::Null, |p| json!(p));
+            let folder = rpc(user, "createFolder", vec![account["id"].clone(), json!(text(arguments, "name")?), parent]).await?;
+            json!({ "mailbox_id": folder["id"], "name": folder["name"] })
+        }
+        "unsubscribe" => unsubscribe(user, arguments).await?,
         "read_thread" => {
             let emails = rpc(user, "threadEmails", vec![json!(text(arguments, "thread_id")?), Value::Null]).await?;
             let mut messages = vec![];
@@ -352,14 +562,7 @@ async fn call(user: &UserCore, tool: &str, arguments: &Value) -> Result<String, 
             json!("done")
         }
         "move_thread" => {
-            let destination = text(arguments, "destination")?;
-            let destination = match destination.to_lowercase().as_str() {
-                "inbox" => json!({ "tag": "Inbox" }),
-                "archive" => json!({ "tag": "Archive" }),
-                "junk" | "spam" => json!({ "tag": "Junk" }),
-                "trash" => json!({ "tag": "Trash" }),
-                _ => json!({ "tag": "Mailbox", "inner": { "mailboxId": destination } }),
-            };
+            let destination = destination(&text(arguments, "destination")?);
             rpc(user, "moveThread", vec![json!(text(arguments, "mailbox_id")?), json!(text(arguments, "thread_id")?), destination, json!(0)]).await?;
             json!("done")
         }
@@ -584,11 +787,13 @@ pub async fn authorize(State(app): State<Shared>, headers: HeaderMap, Query(quer
              <label><input type=checkbox checked disabled><span>Lire<small>Dossiers, recherche, contenu des mails</small></span></label>\
              <label><input type=checkbox name=organize value=1{organize}><span>Organiser<small>Lu / non lu, suivi, déplacer, archiver, indésirable, corbeille</small></span></label>\
              <label><input type=checkbox name=send value=1{send}><span>Envoyer<small>Envoyer des mails en ton nom</small></span></label>\
+             <label><input type=checkbox name=unsubscribe value=1{unsubscribe}><span>Se désabonner<small>Quitter des newsletters (lien un-clic ou mail de désabonnement)</small></span></label>\
              <div class=row><button class=no name=decision value=deny>Refuser</button><button class=ok name=decision value=allow>Autoriser</button></div></form>",
             name = escape(&client.name),
             host = escape(&host),
             organize = checked("organize"),
             send = checked("send"),
+            unsubscribe = checked("unsubscribe"),
         ),
         Some(&origin(&redirect_uri)),
     )
@@ -600,6 +805,7 @@ pub struct Decision {
     decision: String,
     organize: Option<String>,
     send: Option<String>,
+    unsubscribe: Option<String>,
 }
 
 /// Step 2: the choice; the assistant gets a one-time code (PKCE-bound).
@@ -621,6 +827,9 @@ pub async fn decide(State(app): State<Shared>, headers: HeaderMap, Form(form): F
         }
         if form.send.is_some() {
             scopes.push("send".into());
+        }
+        if form.unsubscribe.is_some() {
+            scopes.push("unsubscribe".into());
         }
         let mut codes = CODES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         codes.retain(|_, code| code.at.elapsed() < CODE_TTL);
@@ -708,6 +917,9 @@ mod tests {
         assert!(!names(&["read"]).iter().any(|n| n == "send_mail" || n == "move_thread"));
         assert!(names(&["read", "organize"]).contains(&"move_thread".into()));
         assert!(names(&["read", "send"]).contains(&"send_mail".into()));
+        assert!(names(&["read", "organize"]).contains(&"move_by_sender".into()));
+        assert!(!names(&["read", "organize", "send"]).contains(&"unsubscribe".into()));
+        assert!(names(&["read", "unsubscribe"]).contains(&"unsubscribe".into()));
     }
 
     #[test]
