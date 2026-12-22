@@ -635,13 +635,14 @@ async fn oidc_login(State(app): State<Shared>, Extension(ClientIp(ip)): Extensio
     match started {
         Ok(Ok((url, state))) => (
             StatusCode::SEE_OTHER,
-            [
+            // AppendHeaders: a plain array keeps only the last Set-Cookie, losing the state cookie.
+            AppendHeaders([
                 (header::LOCATION, url),
                 // Lax: the provider's redirect back is a cross-site top-level navigation.
                 (header::SET_COOKIE, format!("{OIDC_COOKIE}={state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax")),
                 (header::SET_COOKIE, format!("{NEXT_COOKIE}={}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax", next.clone().unwrap_or_default(), if next.is_some() { 600 } else { 0 })),
                 (header::CACHE_CONTROL, "no-store".into()),
-            ],
+            ]),
         )
             .into_response(),
         Ok(Err(error)) if error == auth::TOO_MANY_SIGN_INS => fail(StatusCode::TOO_MANY_REQUESTS, error),
@@ -2004,6 +2005,28 @@ mod tests {
         let (Ok(response) | Err(response)) = dispatch(user, method, vec![]).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&body).unwrap_or(Value::Null)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn oidc_sign_in_sets_the_state_cookie() {
+        // A stand-in provider: only its discovery document is read before the redirect.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let idp = format!("http://{}", listener.local_addr().unwrap());
+        let document = json!({ "authorization_endpoint": format!("{idp}/authorize") });
+        tokio::spawn(serve(listener, Router::new().route("/discovery", get(move || async move { Json(document) }))));
+        let server = spawn_server(Options {
+            data_dir: std::env::temp_dir().join(format!("mail-web-oidc-{}", mail_crypto::random_token())),
+            oidc: Some(OidcConfig { issuer: idp.clone(), client_id: "openmailbox".into(), discovery_url: Some(format!("{idp}/discovery")), ..OidcConfig::default() }),
+            public_url: Some("https://mail.example".into()),
+            ..Options::default()
+        })
+        .await;
+        let (status, headers, _) = http("GET", format!("{server}/api/oidc/login"), vec![], vec![]).await;
+        let cookies: Vec<_> = headers.get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap().to_owned()).collect();
+        let state = headers[header::LOCATION].to_str().unwrap().split("state=").nth(1).unwrap().split('&').next().unwrap().to_owned();
+        assert_eq!(status, 303);
+        assert!(cookies.iter().any(|c| c.starts_with(&format!("{OIDC_COOKIE}={state};"))), "{cookies:?}");
+        assert!(cookies.iter().any(|c| c.starts_with(&format!("{NEXT_COOKIE}="))), "{cookies:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
