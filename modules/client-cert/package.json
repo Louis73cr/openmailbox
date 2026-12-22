@@ -1,0 +1,6 @@
+{
+  "name": "client-cert",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android: presents a client certificate from the system KeyChain to the Open Mailbox server (mTLS)"
+}

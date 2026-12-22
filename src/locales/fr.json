@@ -467,7 +467,11 @@
     "serverModeTitle": "Utiliser le serveur pour vos mails ?",
     "serverModeMessage": "Le ou les {{count}} compte(s) de ce téléphone seront retirés, avec leurs mots de passe : le serveur reçoit, envoie et garde vos mails. Ajoutez-les sur le serveur s’ils n’y sont pas encore.",
     "serverModeConfirm": "Utiliser le serveur",
-    "serverModeOn": "Mode serveur : vos mails viennent de ce serveur, qui seul connaît les mots de passe de vos boîtes."
+    "serverModeOn": "Mode serveur : vos mails viennent de ce serveur, qui seul connaît les mots de passe de vos boîtes.",
+    "clientCert": "Certificat client",
+    "clientCertNone": "Aucun : touchez pour en choisir un installé sur le téléphone",
+    "clientCertHint": "Présenté seulement à ce serveur. Avec lui, le pare-feu du serveur ne demande pas de vérification anti-robot.",
+    "clientCertRemove": "Retirer le certificat"
   },
   "threads": {
     "archive": "Archiver",

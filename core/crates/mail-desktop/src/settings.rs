@@ -412,6 +412,7 @@ pub fn servers_page(dialog: &adw::Window) -> adw::PreferencesPage {
         }
     }
     page.add(&server);
+    page.add(&client_cert_group(dialog));
     let local = adw::PreferencesGroup::builder().title("Cet ordinateur").build();
     let here = !router.is_remote() || router.has_local();
     let count = ui().accounts.borrow().iter().filter(|a| !router.is_remote() || router.owner(&a.id) == Backend::Local).count();
@@ -426,6 +427,47 @@ pub fn servers_page(dialog: &adw::Window) -> adw::PreferencesPage {
     local.add(&row);
     page.add(&local);
     page
+}
+
+/// The mTLS certificate this computer shows the server (`api::client_cert_path`).
+fn client_cert_group(dialog: &adw::Window) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title("Certificat client")
+        .description("Présenté au serveur : son pare-feu ne demande alors pas de vérification anti-robot, même hors de chez vous. Fichier PEM, clé privée dedans ou à côté (.key).")
+        .build();
+    let current = api::client_cert_path();
+    let row = adw::ActionRow::builder()
+        .title("Certificat")
+        .subtitle(current.as_ref().map_or("Aucun".into(), |path| path.display().to_string()))
+        .build();
+    let choose = gtk::Button::builder().label("Choisir…").valign(gtk::Align::Center).build();
+    let remove = gtk::Button::builder().label("Retirer").valign(gtk::Align::Center).css_classes(["destructive-action"]).visible(current.is_some()).build();
+    let window = dialog.clone().upcast::<gtk::Window>();
+    choose.connect_clicked(glib::clone!(#[weak] row, #[weak] remove, move |_| {
+        let window = window.clone();
+        glib::spawn_future_local(async move {
+            let Ok(file) = gtk::FileDialog::builder().title("Certificat client (PEM)").build().open_future(Some(&window)).await else { return };
+            let Some(path) = file.path() else { return };
+            match api::set_client_cert(Some(&path)) {
+                // ponytail: the server connection keeps its HTTP agent; a restart picks the certificate up.
+                Ok(()) => {
+                    row.set_subtitle(&format!("{} · actif au prochain lancement de l'app", path.display()));
+                    remove.set_visible(true);
+                }
+                Err(error) => toast(&format!("Certificat refusé : {error}")),
+            }
+        });
+    }));
+    remove.connect_clicked(glib::clone!(#[weak] row, move |button| {
+        if api::set_client_cert(None).is_ok() {
+            row.set_subtitle("Aucun");
+            button.set_visible(false);
+        }
+    }));
+    row.add_suffix(&choose);
+    row.add_suffix(&remove);
+    group.add(&row);
+    group
 }
 
 #[derive(serde::Deserialize)]

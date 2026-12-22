@@ -28,6 +28,7 @@ import {
   syncServer,
   type ServerInfo,
 } from '@/core/deviceSync';
+import { chooseClientCert, clearClientCert, clientCertSupported, currentClientCert } from '@/core/clientCert';
 import { isServerMode, localMailCore, mailCore } from '@/core/mailCore';
 import { queryClient, queryKeys } from '@/core/queryClient';
 import { reboot } from '@/core/boot';
@@ -382,6 +383,8 @@ export default function DevicesSettingsScreen() {
         </FormSection>
       )}
 
+      {clientCertSupported ? <ClientCertSection url={server?.url ?? url} /> : null}
+
       {/* Server mode: the server is the source, no sync chain on this device. */}
       {serverMode ? null : (
         <>
@@ -632,3 +635,30 @@ const styles = StyleSheet.create({
   mono: { fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }) },
   qr: { backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
 });
+
+/** Android: the mTLS certificate this phone shows the server (picked from the system KeyChain). */
+function ClientCertSection({ url }: { url: string }) {
+  const { t } = useTranslation();
+  const [alias, setAlias] = useState(currentClientCert);
+  const target = url.trim() ? normalizeServerUrl(url) : '';
+  const choose = async () => {
+    const chosen = await chooseClientCert(target).catch(() => null);
+    if (chosen) setAlias(chosen);
+  };
+  return (
+    <FormSection title={t('sync.clientCert')} footer={t('sync.clientCertHint')}>
+      <ListRow title={alias ?? t('sync.clientCertNone')} chevron={false} onPress={target ? () => void choose() : undefined} />
+      {alias ? (
+        <ListRow
+          title={t('sync.clientCertRemove')}
+          chevron={false}
+          destructive
+          onPress={() => {
+            clearClientCert();
+            setAlias(null);
+          }}
+        />
+      ) : null}
+    </FormSection>
+  );
+}

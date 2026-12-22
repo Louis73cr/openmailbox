@@ -218,12 +218,57 @@ pub struct Client {
 }
 
 fn agent(timeout: Option<Duration>) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder().client_cert(client_cert_path().and_then(|path| load_client_cert(&path).ok())).build();
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(timeout)
         .user_agent("OpenMailbox-desktop")
+        .tls_config(tls)
         .build()
         .into()
+}
+
+/// The mTLS certificate shown to the server (its firewall then skips the anti-bot check): the
+/// path of a PEM file, kept apart from settings.json so signing out keeps it.
+pub fn client_cert_path() -> Option<PathBuf> {
+    let text = std::fs::read_to_string(settings_path().with_file_name("client-cert")).ok()?;
+    Some(PathBuf::from(text.trim())).filter(|path| !path.as_os_str().is_empty())
+}
+
+/// `None` removes it. Checked first: a file without certificate or key is refused.
+pub fn set_client_cert(path: Option<&std::path::Path>) -> Result<(), String> {
+    let file = settings_path().with_file_name("client-cert");
+    match path {
+        Some(path) => {
+            load_client_cert(path)?;
+            let _ = std::fs::create_dir_all(file.parent().unwrap());
+            std::fs::write(file, path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())
+        }
+        None => std::fs::remove_file(file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) }),
+    }
+}
+
+/// Certificate chain and private key from one PEM file, or the key next to it (`.key`).
+fn load_client_cert(path: &std::path::Path) -> Result<ureq::tls::ClientCert, String> {
+    use ureq::tls::{PemItem, parse_pem};
+    let mut pem = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Ok(key) = std::fs::read(path.with_extension("key")) {
+        pem.push(b'\n');
+        pem.extend(key);
+    }
+    let (mut chain, mut key) = (Vec::new(), None);
+    for item in parse_pem(&pem) {
+        match item.map_err(|e| e.to_string())? {
+            PemItem::Certificate(cert) => chain.push(cert),
+            PemItem::PrivateKey(found) => key = key.or(Some(found)),
+            _ => {}
+        }
+    }
+    let key = key.ok_or("pas de clé privée (PEM non chiffré) dans le fichier ni à côté (.key)")?;
+    if chain.is_empty() {
+        return Err("pas de certificat dans le fichier".into());
+    }
+    Ok(ureq::tls::ClientCert::new_with_certs(&chain, key))
 }
 
 type Response = ureq::http::Response<ureq::Body>;
@@ -742,7 +787,43 @@ pub fn attachment_name(disposition: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, attachment_name};
+    use super::{Settings, attachment_name, load_client_cert};
+
+    /// A throwaway self-signed test certificate (CN=test-client), no real use.
+    const TEST_CERT: &str = "-----BEGIN CERTIFICATE-----
+MIIBgjCCASegAwIBAgIUCsvTQPPJGjIyWSX+YuID1ITrpbwwCgYIKoZIzj0EAwIw
+FjEUMBIGA1UEAwwLdGVzdC1jbGllbnQwHhcNMjYxMjIyMTUwMDI2WhcNMzYxMjE5
+MTUwMDI2WjAWMRQwEgYDVQQDDAt0ZXN0LWNsaWVudDBZMBMGByqGSM49AgEGCCqG
+SM49AwEHA0IABPQeGAVcs6/h9no3BL58lSTUB/fDQi2MLrvzEPHMikjY+3x+vLg8
+mqCxJG8Nge7yiL7Muh0mba+ePZktkWlSURKjUzBRMB0GA1UdDgQWBBSsVNUUI35B
+6TuNuy6UQy2lb/Qw7jAfBgNVHSMEGDAWgBSsVNUUI35B6TuNuy6UQy2lb/Qw7jAP
+BgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0kAMEYCIQD1W4Bwo8QormQwPg6D
+o6RU8ZgpMUS+kj+I/Mi1S7EeZgIhAM6yasdPIOJ520FyEdi/EWpC7zXINuHkv6Qn
+8/NHCKde
+-----END CERTIFICATE-----";
+    const TEST_KEY: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgi7yvErof75qUGG8p
+jdYyV5nEWhsauuJgIrXRrIfNSMShRANCAAT0HhgFXLOv4fZ6NwS+fJUk1Af3w0It
+jC678xDxzIpI2Pt8fry4PJqgsSRvDYHu8oi+zLodJm2vnj2ZLZFpUlES
+-----END PRIVATE KEY-----";
+
+    #[test]
+    fn client_cert_reads_one_pem_or_the_key_next_to_it() {
+        let dir = std::env::temp_dir().join(format!("omb-cert-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let both = dir.join("both.pem");
+        std::fs::write(&both, format!("{TEST_CERT}\n{TEST_KEY}\n")).unwrap();
+        assert!(load_client_cert(&both).is_ok());
+        let crt = dir.join("louis-pc.crt");
+        std::fs::write(&crt, TEST_CERT).unwrap();
+        assert!(load_client_cert(&crt).unwrap_err().contains("clé privée"));
+        std::fs::write(dir.join("louis-pc.key"), TEST_KEY).unwrap();
+        assert!(load_client_cert(&crt).is_ok());
+        let key_only = dir.join("key-only.pem");
+        std::fs::write(&key_only, TEST_KEY).unwrap();
+        assert!(load_client_cert(&key_only).unwrap_err().contains("certificat"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn unread_keyring_token_is_never_deleted() {

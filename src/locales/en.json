@@ -467,7 +467,11 @@
     "serverModeTitle": "Use the server for your mail?",
     "serverModeMessage": "The {{count}} account(s) on this phone will be removed, with their passwords: the server fetches, sends and keeps your mail. Add them on the server if they are not there yet.",
     "serverModeConfirm": "Use the server",
-    "serverModeOn": "Server mode: your mail comes from this server, which alone knows your mailbox passwords."
+    "serverModeOn": "Server mode: your mail comes from this server, which alone knows your mailbox passwords.",
+    "clientCert": "Client certificate",
+    "clientCertNone": "None: tap to pick one installed on this phone",
+    "clientCertHint": "Sent to this server only. With it, the server's firewall asks for no bot check.",
+    "clientCertRemove": "Remove the certificate"
   },
   "threads": {
     "archive": "Archive",
