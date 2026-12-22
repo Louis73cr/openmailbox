@@ -24,6 +24,20 @@ describe('MessageBody links', () => {
 
     expect(alert).toHaveBeenCalledWith('Open this link?', 'openmailbox.eu', expect.any(Array));
   });
+
+  it('opens links of HTML mail on Android, where requests carry no isTopFrame', async () => {
+    core.body.mockResolvedValue({ html: '<a href="https://my.dpd.fr/1">Suivre</a>', text: '', hasRemoteContent: false, attachments: [] });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    renderWithProviders(<MessageBody emailId="email-html-links" />);
+    const container = (await screen.findByTestId('html-body')) as any;
+    fireEvent(container, 'layout', { nativeEvent: { layout: { width: 320, height: 100 } } });
+    const webView = await screen.findByTestId('web-view');
+
+    expect(webView.props.onShouldStartLoadWithRequest({ url: 'https://my.dpd.fr/1' })).toBe(false);
+    expect(alert).toHaveBeenCalledWith('Open this link?', 'my.dpd.fr', expect.any(Array));
+    expect(webView.props.onShouldStartLoadWithRequest({ url: 'https://ads.example/frame', isTopFrame: false })).toBe(false);
+    expect(alert).not.toHaveBeenCalledWith('Open this link?', 'ads.example', expect.any(Array));
+  });
 });
 
 describe('MessageBody attachments', () => {

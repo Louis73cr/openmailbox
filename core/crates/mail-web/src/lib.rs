@@ -1445,6 +1445,21 @@ fn check(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// Like a mail app that stays open: at launch, every user the server can unlock by itself starts
+/// syncing, without waiting for an app to connect. Password users wait for their sign-in (their
+/// vault key comes with it).
+async fn sync_everyone(app: Shared) {
+    let Ok(entries) = std::fs::read_dir(&app.root) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if valid_name(&name) && entry.path().join("mail").is_dir() && !app.sessions.is_password_user(&name) {
+            if let Err(error) = app.open_user(&name, false).await {
+                eprintln!("sync at launch: {name}: {}", error.status());
+            }
+        }
+    }
+}
+
 pub fn router(options: Options) -> Result<Router, String> {
     check(&options)?;
     let mut front = front::Front::new(
@@ -1458,6 +1473,9 @@ pub fn router(options: Options) -> Result<Router, String> {
         return Ok(front::wrap(front::remote_router(front::Remote::new(remote)?), front));
     }
     let shared = Arc::new(app(options));
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(sync_everyone(shared.clone()));
+    }
     let viewer = shared.clone();
     front.login = Some(Box::new(move || viewer.login_view()));
     // Raw bodies: never a type an HTML form or a cross-site `fetch` may send without preflight.
@@ -2005,6 +2023,22 @@ mod tests {
         let (Ok(response) | Err(response)) = dispatch(user, method, vec![]).await;
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&body).unwrap_or(Value::Null)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn users_sync_from_launch_except_password_users() {
+        let root = std::env::temp_dir().join(format!("mail-web-launch-{}", mail_crypto::random_token()));
+        for name in ["oidc-anna", "bob", "notes"] {
+            std::fs::create_dir_all(root.join(name).join(if name == "notes" { "other" } else { "mail" })).unwrap();
+        }
+        auth::set_password(&root, "bob", "long enough pw").unwrap();
+        let shared = Arc::new(app(Options { data_dir: root.clone(), ..Options::default() }));
+        sync_everyone(shared.clone()).await;
+        let users = shared.users.lock().unwrap();
+        assert!(users.get("oidc-anna").is_some_and(|user| user.unlocked()));
+        assert!(!users.contains_key("bob") && !users.contains_key("notes"));
+        drop(users);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test(flavor = "multi_thread")]

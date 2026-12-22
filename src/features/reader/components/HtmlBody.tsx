@@ -131,7 +131,8 @@ function HtmlBodyImpl({ html, allowRemoteContent, background }: HtmlBodyProps) {
 
   const onShouldStartLoadWithRequest = (request: ShouldStartLoadRequest) => {
     if (request.url === 'about:blank' || request.url.startsWith('data:')) return true;
-    if (!request.isTopFrame) return false;
+    // isTopFrame is iOS only: undefined on Android, where `!isTopFrame` blocked every link.
+    if (request.isTopFrame === false) return false;
     confirmOpenLink(request.url, t);
     return false;
   };
@@ -139,7 +140,7 @@ function HtmlBodyImpl({ html, allowRemoteContent, background }: HtmlBodyProps) {
   const onLayout = (event: LayoutChangeEvent) => setWidth(Math.round(event.nativeEvent.layout.width));
 
   return (
-    <View style={[styles.container, { height, backgroundColor: page.background }]} onLayout={onLayout}>
+    <View testID="html-body" style={[styles.container, { height, backgroundColor: page.background }]} onLayout={onLayout}>
       {width > 0 ? (
         <WebView
           ref={webViewRef}

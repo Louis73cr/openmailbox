@@ -48,8 +48,26 @@ pub fn downloads_dir() -> PathBuf {
         .unwrap_or_else(|| home().join("Downloads"))
 }
 
+/// A link in the browser, a file in its app. Through GTK's launchers (desktop portal + activation
+/// token), so the browser comes to the front: from `xdg-open`, Wayland let the tab open behind,
+/// unseen. Callable from any thread.
 pub fn open_externally(target: &str) {
-    let _ = Command::new("xdg-open").arg(target).spawn();
+    use gtk::prelude::*;
+    let target = target.to_owned();
+    gtk::glib::MainContext::default().invoke(move || {
+        let window = gtk::gio::Application::default().and_downcast::<gtk::Application>().and_then(|app| app.active_window());
+        let fallback = target.clone();
+        let done = move |result: Result<(), gtk::glib::Error>| {
+            if result.is_err() {
+                let _ = Command::new("xdg-open").arg(&fallback).status();
+            }
+        };
+        if target.contains(':') && !target.starts_with('/') {
+            gtk::UriLauncher::new(&target).launch(window.as_ref(), gtk::gio::Cancellable::NONE, done);
+        } else {
+            gtk::FileLauncher::new(Some(&gtk::gio::File::for_path(&target))).launch(window.as_ref(), gtk::gio::Cancellable::NONE, done);
+        }
+    });
 }
 
 /// `server: None` keeps the mail on this computer.
